@@ -204,19 +204,19 @@
                     </div>
                 </div>
 
-                <!-- a terminal beside the playlist, running a DNA helix in ASCII (helix.js) -->
+                <!-- a terminal beside the playlist, running ASCII programs (term/): a click switches to the next -->
                 <aside class="term" id="term" aria-label="Terminal">
                     <div class="term-bar">
                         <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
                         <span class="term-title" id="termTitle">terminal</span>
-                        <a class="term-max" href="helix.html" title="Full screen" aria-label="Open the helix full screen">
+                        <a class="term-max" id="termMax" href="helix.html" title="Full screen" aria-label="Open this program full screen">
                             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
                         </a>
                     </div>
                     <div class="term-body">
-                        <p class="term-line"><span class="term-user">stole@cc</span> <span class="term-dir">~</span> <span class="term-sign">%</span> <span class="term-cmd" style="--n: 14">./helix --glow</span><span class="term-caret term-caret-cmd" aria-hidden="true"></span></p>
-                        <div class="term-screen" id="helixHost"></div>
-                        <p class="term-line term-status" aria-hidden="true"><span><span class="term-dot"></span><span id="termState">ready</span><span class="term-caret"></span></span><span id="termFps"></span></p>
+                        <p class="term-line"><span class="term-user">stole@cc</span> <span class="term-dir">~</span> <span class="term-sign">%</span> <span class="term-cmd" id="termCmd" style="--n: 14">./helix --glow</span><span class="term-int" id="termInt" hidden>^C</span><span class="term-caret term-caret-cmd" aria-hidden="true"></span></p>
+                        <div class="term-screen" id="termScreen" tabindex="0" role="button" aria-label="ASCII art in the terminal. Click for the next program."></div>
+                        <p class="term-line term-status" aria-hidden="true"><span><span class="term-dot"></span><span id="termState">ready</span><span class="term-caret"></span></span><span class="term-right"><span class="term-hint"></span><span id="termFps"></span></span></p>
                     </div>
                 </aside>
             </div>

@@ -928,6 +928,7 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.2); }
     transition: color .2s var(--out), background .2s var(--out);
 }
 .term-max svg { width: 13px; height: 13px; }
+.term-max[hidden] { display: none; }
 .term-max:hover, .term-max:focus-visible { color: var(--t-ink); background: rgba(255, 255, 255, .08); outline: none; }
 
 .term-body { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 10px 14px 12px; }
@@ -936,9 +937,12 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.2); }
 .term-dir { color: #ff46d2; }
 .term-sign { color: var(--t-dim); }
 
-/* the command types itself once the terminal comes into view, then the helix runs */
+/* a command types itself, then its program runs: the first when the terminal comes into view,
+   the next one on each click */
 .term-cmd { display: inline-block; vertical-align: bottom; overflow: hidden; width: 0; color: #fff; }
-.term.is-run .term-cmd { animation: term-type .75s steps(var(--n)) .25s forwards; }
+.term.is-run .term-cmd { animation: term-type var(--type, .75s) steps(var(--n)) var(--type-delay, .25s) forwards; }
+.term-int { color: var(--t-dim); margin-left: 1ch; }
+.term-int[hidden] { display: none; }
 @keyframes term-type { to { width: calc(var(--n) * 1ch); } }
 .term-caret {
     display: inline-block;
@@ -952,9 +956,18 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.2); }
 @keyframes term-blink { 50% { opacity: 0; } }
 .term.is-live .term-caret-cmd, .term:not(.is-live) .term-status .term-caret { display: none; }
 
-.term-screen { position: relative; flex: 1; min-height: 0; margin: 8px -14px; cursor: grab; }
-.term-screen .helix-canvas { position: absolute; inset: 0; display: block; touch-action: pan-y; animation: term-fade .6s var(--out) both; }
-.term-screen .helix-canvas.is-dragging { cursor: grabbing; }
+.term-screen { position: relative; flex: 1; min-height: 0; margin: 8px -14px; cursor: pointer; outline: none; }
+.term-screen:focus-visible { box-shadow: inset 0 0 0 1px rgba(40, 214, 255, .5); }
+.term-canvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+    touch-action: pan-y;
+    animation: term-fade .6s var(--out) both;
+    transition: opacity .3s var(--out);
+}
+.term-canvas.is-off { opacity: 0; transition-duration: .12s; }  /* ^C: the screen clears */
+.term-canvas.is-dragging { cursor: grabbing; }
 @keyframes term-fade { from { opacity: 0; } }
 
 .term-status { display: flex; justify-content: space-between; gap: 12px; color: var(--t-dim); font-variant-numeric: tabular-nums; }
@@ -969,6 +982,19 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.2); }
     transition: background .3s var(--out), box-shadow .3s var(--out);
 }
 .term.is-live .term-dot { background: #54ec76; box-shadow: 0 0 8px rgba(84, 236, 118, .7); }
+
+/* how to get to the next program: on hover where there's a pointer, always on touch screens */
+.term-hint::after { content: 'click \2192  next'; color: var(--t-ink); }
+.term-hint { display: none; }
+@media (hover: hover) {
+    .term:hover .term-hint { display: inline; }
+    .term:hover #termFps { display: none; }
+}
+@media (hover: none) {
+    .term-hint { display: inline; }
+    .term-hint::after { content: 'tap \2192  next'; }
+    #termFps { display: none; }
+}
 
 /* ---- lately, from Last.fm ------------------------------------------------------------------ */
 
