@@ -444,11 +444,13 @@
     const plOpen = $('#plOpen');
     if (PLAYLIST.url) plOpen.href = PLAYLIST.url; else plOpen.hidden = true;
 
+    const crate = plWrap.closest('.crate');
     function measureFold() {
         const first = plList.firstElementChild;
         if (!first) return;
         const gap = parseFloat(getComputedStyle(plList).rowGap) || 0;
-        plWrap.style.setProperty('--fold', `${Math.round(first.offsetHeight * 2.6 + gap * 2)}px`);
+        // set on the whole section: the terminal beside the grid is as tall as the folded grid
+        crate.style.setProperty('--fold', `${Math.round(first.offsetHeight * 2.6 + gap * 2)}px`);
     }
     if ('ResizeObserver' in window) new ResizeObserver(measureFold).observe(plList);
     measureFold();
@@ -549,6 +551,44 @@
     addEventListener('scroll', queueScrollTurn, { passive: true });
     addEventListener('resize', queueScrollTurn, { passive: true });
     scrollTurnQuery.addEventListener('change', queueScrollTurn);
+
+    // ---- the terminal beside the playlist ------------------------------------------------------
+    // When it first comes into view, ./helix types itself out and then runs: a DNA helix in
+    // glowing ASCII (helix.js, loaded only then). Its status line says what it's doing.
+
+    const term = $('#term');
+    if (term) {
+        const termState = $('#termState'), termFps = $('#termFps'), termTitle = $('#termTitle');
+        const STATES = { sequencing: 'sequencing…', assembling: 'assembling…', spinning: 'running', dispersing: 'dispersing…', idle: 'restarting…', still: 'paused' };
+        const run = () => {
+            term.classList.add('is-run');
+            const typed = new Promise((done) => setTimeout(done, reduceMotion.matches ? 0 : 1100));
+            Promise.all([import('./helix.js'), typed])
+                .then(([{ createHelix }]) => {
+                    term.classList.add('is-live');
+                    createHelix($('#helixHost'), {
+                        reduceMotion,
+                        background: getComputedStyle(term).getPropertyValue('--t-bg').trim(),
+                        onStatus({ state, fps, cols, rows }) {
+                            termState.textContent = STATES[state] || state;
+                            termFps.textContent = fps ? `${fps} fps` : '';
+                            termTitle.textContent = `terminal — ${cols}×${rows}`;
+                        },
+                    });
+                })
+                .catch(() => { termState.textContent = 'helix: command not found'; });
+        };
+        if ('IntersectionObserver' in window) {
+            const io = new IntersectionObserver(([e]) => {
+                if (!e.isIntersecting) return;
+                io.disconnect();
+                run();
+            }, { threshold: .35 });
+            io.observe(term);
+        } else {
+            run();
+        }
+    }
 
     // ---- keyboard ----------------------------------------------------------------------
 

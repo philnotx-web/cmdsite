@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>helix · stole.cc</title>
+    <meta name="theme-color" content="#04050a">
+    <link rel="icon" href="icon.svg" type="image/svg+xml">
+    <link rel="icon" href="icon-32.png" sizes="32x32" type="image/png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="modulepreload" href="helix.js">
+    <style>
+        html, body { margin: 0; height: 100%; background: #04050a; overflow: hidden; }
+        #helix { position: fixed; inset: 0; }
+        .helix-canvas { display: block; cursor: grab; touch-action: pan-y; animation: in .6s ease-out both; }
+        .helix-canvas.is-dragging { cursor: grabbing; }
+        @keyframes in { from { opacity: 0; } }
+        .home {
+            position: fixed; left: 20px; bottom: 16px;
+            font: 500 12px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+            color: rgba(196, 214, 255, .45); text-decoration: none; letter-spacing: .02em;
+            transition: color .2s ease;
+        }
+        .home:hover, .home:focus-visible { color: rgba(196, 214, 255, .9); }
+    </style>
+</head>
+<body>
+    <div id="helix"></div>
+    <a class="home" href="./">&larr; stole.cc</a>
+    <script type="module">
+        import { createHelix } from './helix.js';
+        const helix = createHelix(document.getElementById('helix'), { reduceMotion: matchMedia('(prefers-reduced-motion: reduce)') });
+        addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); helix.restart(); } });
+    </script>
+</body>
+</html>

@@ -849,6 +849,127 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.2); }
 .pl-foot { display: flex; justify-content: center; margin-top: 28px; }
 .pl-foot .btn[hidden] { display: none; }
 
+/* ---- the terminal beside the playlist --------------------------------------------------------- */
+
+/* the playlist on the left, the terminal on the right; it stays in view while the list is open */
+.crate-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(300px, 31%, 372px);
+    gap: 40px;
+    align-items: start;
+}
+.crate-main { min-width: 0; }
+
+/* a terminal is dark in every theme: it's a screen lying on the page */
+.term {
+    --t-bg: #0a0b0f;
+    --t-ink: #c9d1e0;
+    --t-dim: rgba(201, 209, 224, .46);
+    position: sticky;
+    top: 24px;
+    display: flex;
+    flex-direction: column;
+    height: var(--fold, 600px);
+    min-height: 380px;
+    border-radius: 14px;
+    background: var(--t-bg);
+    color: var(--t-ink);
+    font: 500 12px/1.55 ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+    box-shadow: var(--shadow-lift);
+    overflow: hidden;
+    transition: transform .45s var(--out), box-shadow .45s var(--out);
+}
+/* its edge, drawn over the screen so the canvas doesn't cover it */
+.term::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07);
+    pointer-events: none;
+    transition: box-shadow .45s var(--out);
+}
+.term:hover { transform: translateY(-3px); box-shadow: var(--shadow-lift), 0 30px 60px -30px rgba(40, 214, 255, .25); }
+.term:hover::after { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .11); }
+.crate:not(.in) .term { opacity: 0; }
+.crate.in .term { animation: card-in .55s var(--out) .12s both; }
+
+.term-bar {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 34px;
+    padding: 0 12px;
+    background: #121319;
+    border-bottom: 1px solid rgba(255, 255, 255, .06);
+}
+.term-dots { display: flex; gap: 6px; }
+.term-dots i { width: 10px; height: 10px; border-radius: 50%; background: #2c2e36; transition: background .25s var(--out); }
+.term:hover .term-dots i:nth-child(1) { background: #ff5f57; }
+.term:hover .term-dots i:nth-child(2) { background: #febc2e; transition-delay: 40ms; }
+.term:hover .term-dots i:nth-child(3) { background: #28c840; transition-delay: 80ms; }
+.term-title {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    color: var(--t-dim);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.term-max {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    margin-right: -4px;
+    border-radius: 6px;
+    color: var(--t-dim);
+    transition: color .2s var(--out), background .2s var(--out);
+}
+.term-max svg { width: 13px; height: 13px; }
+.term-max:hover, .term-max:focus-visible { color: var(--t-ink); background: rgba(255, 255, 255, .08); outline: none; }
+
+.term-body { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 10px 14px 12px; }
+.term-line { margin: 0; white-space: nowrap; overflow: hidden; }
+.term-user { color: #28d6ff; }
+.term-dir { color: #ff46d2; }
+.term-sign { color: var(--t-dim); }
+
+/* the command types itself once the terminal comes into view, then the helix runs */
+.term-cmd { display: inline-block; vertical-align: bottom; overflow: hidden; width: 0; color: #fff; }
+.term.is-run .term-cmd { animation: term-type .75s steps(var(--n)) .25s forwards; }
+@keyframes term-type { to { width: calc(var(--n) * 1ch); } }
+.term-caret {
+    display: inline-block;
+    width: .6em;
+    height: 1.15em;
+    margin-left: 2px;
+    vertical-align: -.2em;
+    background: var(--t-ink);
+    animation: term-blink 1.06s steps(1) infinite;
+}
+@keyframes term-blink { 50% { opacity: 0; } }
+.term.is-live .term-caret-cmd, .term:not(.is-live) .term-status .term-caret { display: none; }
+
+.term-screen { position: relative; flex: 1; min-height: 0; margin: 8px -14px; cursor: grab; }
+.term-screen .helix-canvas { position: absolute; inset: 0; display: block; touch-action: pan-y; animation: term-fade .6s var(--out) both; }
+.term-screen .helix-canvas.is-dragging { cursor: grabbing; }
+@keyframes term-fade { from { opacity: 0; } }
+
+.term-status { display: flex; justify-content: space-between; gap: 12px; color: var(--t-dim); font-variant-numeric: tabular-nums; }
+.term-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 8px;
+    border-radius: 50%;
+    vertical-align: .1em;
+    background: #3a3d47;
+    transition: background .3s var(--out), box-shadow .3s var(--out);
+}
+.term.is-live .term-dot { background: #54ec76; box-shadow: 0 0 8px rgba(84, 236, 118, .7); }
+
 /* ---- lately, from Last.fm ------------------------------------------------------------------ */
 
 .stats { margin-top: 112px; }
@@ -983,6 +1104,8 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.2); }
     .player { position: static; }
     .stat-cols { grid-template-columns: minmax(0, 1fr); }
     .crate, .stats { margin-top: 88px; }
+    .crate-body { grid-template-columns: minmax(0, 1fr); gap: 48px; }
+    .term { position: relative; top: auto; height: clamp(420px, 125vw, 560px); }
 }
 
 @media (max-width: 560px) {

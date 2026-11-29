@@ -194,11 +194,31 @@
                     <a class="btn" id="plOpen" href="#" target="_blank" rel="noopener">Apple Music<span class="btn-arrow" aria-hidden="true">↗</span></a>
                 </div>
             </div>
-            <div class="pl-wrap" id="plWrap">
-                <ol class="pl" id="plList"></ol>
-            </div>
-            <div class="pl-foot">
-                <button class="btn" type="button" id="plMore" aria-controls="plWrap" aria-expanded="false">Show all songs</button>
+            <div class="crate-body">
+                <div class="crate-main">
+                    <div class="pl-wrap" id="plWrap">
+                        <ol class="pl" id="plList"></ol>
+                    </div>
+                    <div class="pl-foot">
+                        <button class="btn" type="button" id="plMore" aria-controls="plWrap" aria-expanded="false">Show all songs</button>
+                    </div>
+                </div>
+
+                <!-- a terminal beside the playlist, running a DNA helix in ASCII (helix.js) -->
+                <aside class="term" id="term" aria-label="Terminal">
+                    <div class="term-bar">
+                        <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                        <span class="term-title" id="termTitle">terminal</span>
+                        <a class="term-max" href="helix.html" title="Full screen" aria-label="Open the helix full screen">
+                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </a>
+                    </div>
+                    <div class="term-body">
+                        <p class="term-line"><span class="term-user">stole@cc</span> <span class="term-dir">~</span> <span class="term-sign">%</span> <span class="term-cmd" style="--n: 14">./helix --glow</span><span class="term-caret term-caret-cmd" aria-hidden="true"></span></p>
+                        <div class="term-screen" id="helixHost"></div>
+                        <p class="term-line term-status" aria-hidden="true"><span><span class="term-dot"></span><span id="termState">ready</span><span class="term-caret"></span></span><span id="termFps"></span></p>
+                    </div>
+                </aside>
             </div>
         </section>
 
