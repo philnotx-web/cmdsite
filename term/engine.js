@@ -2,20 +2,23 @@
 //
 //   import { createTerm, PROGRAMS } from './term/engine.js';
 //   const term = createTerm(host, { reduceMotion, background, onStatus, onClick });
-//   term.run('helix');           // or 'lily', 'viz', 'logo': each is its own module in this folder
-//   term.setAudio({ analyser, audio, playing, track });  // for the visualizer
+//   term.run('helix');           // or any name in PROGRAMS: each is its own module in this folder
+//   term.setAudio({ analyser, audio, playing, track, palette });  // for the visualizer
 //
 // A program draws each frame onto a grid of characters, with a depth buffer for 3D ones. This
 // module owns the canvas: it sizes the grid, draws the characters on black, adds a glow (the
 // picture scaled down and back up, added on top), runs the loop only while the screen is visible,
 // turns horizontal drags into a spin the program can use, and tells onClick about plain clicks.
 //
-// A program module exports create(env) returning { frame(g) }, where frame draws into g and
-// returns what it's doing (a word for the status line). See the g object below.
+// A program module exports create(env, options) returning { frame(g) }, where frame draws into g
+// and returns what it's doing (a word for the status line). See the g object below.
 
 export const PROGRAMS = [
     { name: 'helix', cmd: './helix --glow' },
     { name: 'lily', cmd: './lily --burn' },
+    { name: 'dragon', cmd: './dragon --fire' },
+    { name: 'ouroboros', cmd: './ouroboros --loop' },
+    { name: 'rain', cmd: './make-it-rain' },
     { name: 'viz', cmd: './viz --live' },
     { name: 'logo', cmd: './stole --3d' },
 ];
@@ -36,6 +39,45 @@ export function rng(seed) {
 export const clamp01 = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x);
 export const ease = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
 export const easeOut = (x) => 1 - (1 - clamp01(x)) ** 3;
+export const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+export function norm3(x, y, z) { const m = Math.hypot(x, y, z) || 1; return [x / m, y / m, z / m]; }
+
+// Light for a surface, from its normal in view space (the viewer looks along +z). Facing away, the
+// normal is turned round, so thin things are lit on both sides. After l(nx, ny, nz):
+//   l.d     how straight the light falls on it, -1..1
+//   l.lum   wrapped diffuse light, 0..1, never flat black on the shadow side
+//   l.spec  a highlight where the light glances off towards the viewer (Blinn), 0..1
+//   l.rim   how edge-on it is to the viewer: a glow round the outline, 0..1
+//   l.back  how much light shines through from behind (for thin, lit-from-behind things)
+export function lighting(dir, power = 24, wrap = 1.3) {
+    const [lx, ly, lz] = norm3(...dir);
+    const [hx, hy, hz] = norm3(lx, ly, lz - 1);  // halfway between the light and the viewer
+    const l = (nx, ny, nz) => {
+        // seen from behind (it faces away) with the light on its far side: light comes through
+        const back = nz > 0 ? Math.max(0, nx * lx + ny * ly + nz * lz) : 0;
+        if (nz > 0) { nx = -nx; ny = -ny; nz = -nz; }
+        const d = nx * lx + ny * ly + nz * lz;
+        l.d = d;
+        l.lum = Math.pow(d * 0.5 + 0.5, wrap);
+        l.spec = Math.pow(Math.max(0, nx * hx + ny * hy + nz * hz), power);
+        l.rim = (1 + nz) ** 2;
+        l.back = back;
+        return l;
+    };
+    l.d = 0; l.lum = 0; l.spec = 0; l.rim = 0; l.back = 0;
+    return l;
+}
+
+// A picture drawn once on a hidden canvas, to read colours (or heights) from: draw(ctx, w, h).
+export function texture(w, h, draw) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    draw(x, w, h);
+    const data = x.getImageData(0, 0, w, h).data;
+    // at(u, v) with u, v in 0..1: the index of that pixel's red in data
+    return { w, h, data, at: (u, v) => ((Math.min(h - 1, Math.max(0, (v * h) | 0)) * w + Math.min(w - 1, Math.max(0, (u * w) | 0))) * 4) };
+}
 
 // A camera: roll in the picture plane, then yaw round the vertical, then tilt towards the viewer,
 // then perspective. After p(x, y, z): c.x, c.y are the cell (as floats), c.z is 1/depth (bigger is
@@ -66,6 +108,7 @@ export function camera({ roll = 0, yaw = 0, tilt = 0, dist = 6, unit, cx, cy }) 
 export function createTerm(host, opts = {}) {
     const reduce = opts.reduceMotion;
     const background = /^#[0-9a-f]{6}$/i.test(opts.background || '') ? opts.background : '#04050a';
+    const clear = !!opts.transparent;  // no background of its own: what's behind the canvas shows through
     const canvas = document.createElement('canvas');
     canvas.className = 'term-canvas';
     host.appendChild(canvas);
@@ -135,18 +178,19 @@ export function createTerm(host, opts = {}) {
 
     let W = 0, H = 0, dpr = 1, cw = 6, chH = 10, nStars = stars.length;
     function resize() {
-        const r = host.getBoundingClientRect();
+        // the layout size, not the box on screen: that's scaled while the window grows or shrinks
         dpr = Math.min(devicePixelRatio || 1, 2);
-        W = Math.max(1, Math.round(r.width));
-        H = Math.max(1, Math.round(r.height));
+        W = Math.max(1, host.clientWidth);
+        H = Math.max(1, host.clientHeight);
         canvas.width = Math.round(W * dpr);
         canvas.height = Math.round(H * dpr);
         canvas.style.width = `${W}px`;
         canvas.style.height = `${H}px`;
         glowA.width = Math.max(1, Math.round(W / 4)); glowA.height = Math.max(1, Math.round(H / 4));
         glowB.width = Math.max(1, Math.round(W / 14)); glowB.height = Math.max(1, Math.round(H / 14));
-        cw = W < 480 ? 5 : 6;
-        chH = Math.round(cw * ASPECT);
+        // small cells for detail: about 120 across a narrow screen, never smaller than legible
+        cw = Math.min(6.5, Math.max(3.6, W / 118));
+        chH = cw * ASPECT;
         g.cols = Math.floor(W / cw);
         g.rows = Math.floor(H / chH);
         const n = g.cols * g.rows;
@@ -191,12 +235,12 @@ export function createTerm(host, opts = {}) {
 
     // ---- the program ------------------------------------------------------------------------------
     let prog = null, progName = '', progStart = 0, state = '', runId = 0, lastT = performance.now();
-    async function run(name) {
+    async function run(name, options = {}) {
         const id = ++runId;
         if (!PROGRAMS.some((p) => p.name === name)) throw new Error(`${name}: command not found`);
         const mod = await import(`./${name}.js`);
         if (id !== runId) return;  // another was asked for meanwhile
-        prog = mod.create({ rng, reduce: !!reduce?.matches });
+        prog = mod.create({ rng, reduce: !!reduce?.matches }, options);
         progName = name;
         progStart = performance.now();
         g.spin = 0; spinVel = 0; g.stars = 0; g.glow = 1;
@@ -239,9 +283,9 @@ export function createTerm(host, opts = {}) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = 1;
-        ctx.fillStyle = '#000';
-        ctx.fillRect(0, 0, W, H);
-        ctx.font = `600 ${Math.round(cw / 0.6)}px ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace`;
+        if (clear) ctx.clearRect(0, 0, W, H);
+        else { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); }
+        ctx.font = `600 ${(cw / 0.6).toFixed(2)}px ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace`;
         ctx.textBaseline = 'top';
         if (prog && g.stars > 0.01) {
             for (let i = 0; i < nStars; i++) {
@@ -268,6 +312,7 @@ export function createTerm(host, opts = {}) {
         // two glows over it, a tight one and a wide one, and the screen's own colour last
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         gctxA.imageSmoothingQuality = 'medium';  // mipmapped, so the glow doesn't shimmer
+        if (clear) { gctxA.clearRect(0, 0, glowA.width, glowA.height); gctxB.clearRect(0, 0, glowB.width, glowB.height); }
         gctxA.drawImage(canvas, 0, 0, glowA.width, glowA.height);
         gctxB.drawImage(glowA, 0, 0, glowB.width, glowB.height);
         ctx.globalCompositeOperation = 'lighter';
@@ -278,8 +323,7 @@ export function createTerm(host, opts = {}) {
         ctx.globalAlpha = Math.min(1, 0.85 * g.glow);
         ctx.drawImage(glowB, 0, 0, canvas.width, canvas.height);
         ctx.globalAlpha = 1;
-        ctx.fillStyle = background;
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        if (!clear) { ctx.fillStyle = background; ctx.fillRect(0, 0, canvas.width, canvas.height); }
         ctx.globalCompositeOperation = 'source-over';
     }
 

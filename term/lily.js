@@ -50,11 +50,11 @@ function norm(x, y, z) { const m = Math.hypot(x, y, z) || 1; return [x / m, y / 
 
 export function create({ rng }) {
     const R = rng(7);
-    const detail = 0.75;
+    const detail = 1.1;
     const nu = Math.round(96 * detail), nv = Math.round(36 * detail);
 
     // all the points of a frame go in one buffer: x y z nx ny nz colour
-    let buf = new Float32Array(7 * 20000), n = 0;
+    let buf = new Float32Array(7 * 40000), n = 0;
     const push = (x, y, z, nx, ny, nz, c) => {
         if (n * 7 + 7 > buf.length) { const b = new Float32Array(buf.length * 2); b.set(buf); buf = b; }
         const o = n * 7;

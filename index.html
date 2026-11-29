@@ -173,6 +173,10 @@
                         <span class="sr-only">Volume</span>
                         <input type="range" id="vol" min="0" max="100" value="70">
                     </label>
+                    <a class="np-music" href="music/" title="The music page: a big equalizer and a mini player">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h2.5v6H4zM8.5 9H11v11H8.5zM13 4h2.5v16H13zM17.5 11H20v9h-2.5z"/></svg>
+                        <span>music</span>
+                    </a>
                 </div>
             </section>
         </section>
@@ -191,6 +195,7 @@
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
                         <input type="search" id="plFilter" placeholder="Filter" autocomplete="off" spellcheck="false">
                     </label>
+                    <button class="btn term-open" type="button" id="termOpen" hidden><span class="term-open-ico" aria-hidden="true">&gt;_</span>Terminal</button>
                     <a class="btn" id="plOpen" href="#" target="_blank" rel="noopener">Apple Music<span class="btn-arrow" aria-hidden="true">↗</span></a>
                 </div>
             </div>
@@ -204,10 +209,17 @@
                     </div>
                 </div>
 
-                <!-- a terminal beside the playlist, running ASCII programs (term/): a click switches to the next -->
+                <!-- a terminal beside the playlist, running ASCII programs (term/): a click switches to the next.
+                     Its window buttons: red slides it away (the playlist takes the room), yellow makes it small
+                     again, green makes it big. The slot keeps its place in the grid while it's big. -->
+                <div class="term-slot" id="termSlot">
                 <aside class="term" id="term" aria-label="Terminal">
                     <div class="term-bar">
-                        <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                        <span class="term-dots">
+                            <button class="term-btn term-btn-close" type="button" id="termClose" aria-label="Close the terminal" title="Close"></button>
+                            <button class="term-btn term-btn-min" type="button" id="termMin" aria-label="Make the terminal small" title="Smaller"></button>
+                            <button class="term-btn term-btn-zoom" type="button" id="termZoom" aria-label="Make the terminal big" title="Bigger"></button>
+                        </span>
                         <span class="term-title" id="termTitle">terminal</span>
                         <a class="term-max" id="termMax" href="helix.html" title="Full screen" aria-label="Open this program full screen">
                             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -219,6 +231,8 @@
                         <p class="term-line term-status" aria-hidden="true"><span><span class="term-dot"></span><span id="termState">ready</span><span class="term-caret"></span></span><span class="term-right"><span class="term-hint"></span><span id="termFps"></span></span></p>
                     </div>
                 </aside>
+                </div>
+                <div class="term-backdrop" id="termBackdrop" hidden></div>
             </div>
         </section>
 
