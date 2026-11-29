@@ -3,23 +3,30 @@
 // It reads the player's AnalyserNode (given with term.setAudio): bars for the frequencies, on a log
 // scale from the bass up, with caps that fall back slowly, a dim reflection under them, and the
 // waveform along the bottom. The bass makes the glow pulse. With nothing playing, the bars breathe
-// low and it asks for a song.
+// low and it asks for a song. Its colours come from the cover of what's playing (setAudio's
+// palette), easing from one song's to the next.
+//
+// Options: header: false leaves out the title and progress (when the page shows them itself).
 
-import { clamp01 } from './engine.js';
+import { clamp01, mix } from './engine.js';
 
-const LOW = [40, 214, 255], MID = [255, 70, 210], HIGH = [255, 138, 36];  // cyan, magenta, orange
-const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
-const heat = (k) => (k < 0.5 ? mix(LOW, MID, k * 2) : mix(MID, HIGH, (k - 0.5) * 2));
+const DEFAULT = { low: [40, 214, 255], mid: [255, 70, 210], high: [255, 138, 36] };  // cyan, magenta, orange
 
 const fmt = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
 
-export function create() {
+export function create(env, options = {}) {
+    const header = options.header !== false;
     let freq = null, wave = null, levels = [], peaks = [], peakVel = [], live = 0, bassAvg = 0, pulse = 0;
+    const pal = { low: [...DEFAULT.low], mid: [...DEFAULT.mid], high: [...DEFAULT.high] };
+    const heat = (k) => (k < 0.5 ? mix(pal.low, pal.mid, k * 2) : mix(pal.mid, pal.high, (k - 0.5) * 2));
 
     return {
         frame(g) {
             const { cols, rows, t, dt } = g;
             const a = g.audio || {};
+            // the colours drift to the cover's, over about half a second
+            const want = a.palette || DEFAULT;
+            for (const k of ['low', 'mid', 'high']) for (let j = 0; j < 3; j++) pal[k][j] += (want[k][j] - pal[k][j]) * Math.min(1, g.reduce ? 1 : dt * 3);
             const an = a.analyser;
             const playing = !!(a.playing && an);
             // fade between live and idle, so a pause lets the bars sink rather than vanish
@@ -27,10 +34,10 @@ export function create() {
 
             // ---- the layout: a header, the bars with their reflection, the waveform ----
             const x0 = 3, width = cols - 6;
-            const bw = width >= 60 ? 2 : 1, gap = 1;
+            const bw = width >= 200 ? 3 : width >= 60 ? 2 : 1, gap = 1;
             const nBars = Math.max(8, Math.floor((width + gap) / (bw + gap)));
             const left = Math.floor((cols - (nBars * (bw + gap) - gap)) / 2);
-            const top = 7, base = Math.floor(rows * 0.66), barH = base - top;
+            const top = header ? 7 : 2, base = Math.floor(rows * (header ? 0.66 : 0.7)), barH = base - top;
             const reflH = Math.floor(barH * 0.22);
             const waveY = Math.floor((base + reflH + rows - 1) / 2) + 1, waveA = Math.max(2, Math.floor((rows - 1 - base - reflH) / 2) - 1);
             if (levels.length !== nBars) { levels = new Array(nBars).fill(0); peaks = new Array(nBars).fill(0); peakVel = new Array(nBars).fill(0); }
@@ -67,7 +74,9 @@ export function create() {
             const tr = a.track;
             const started = !!(tr && a.audio && (playing || a.audio.currentTime > 0));
             const dim = [120, 132, 150], bright = [236, 240, 248];
-            if (started) {
+            if (!header) {
+                // the page says what's playing
+            } else if (started) {
                 g.text(x0, 1, playing ? 'now playing' : 'paused', ...dim);
                 const line = `${tr.title} - ${tr.artist}`;
                 const shown = line.length > cols - x0 * 2 ? `${line.slice(0, cols - x0 * 2 - 3)}...` : line;

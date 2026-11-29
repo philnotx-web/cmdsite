@@ -308,6 +308,11 @@
     function renderTrackInfo() {
         const t = current;
         syncTermAudio({ track: t });
+        // the visualizer takes its colours from the cover
+        import('./term/palette.js')
+            .then(({ coverPalette }) => coverPalette(coverUrl(t, 100), t.accent || t.fg))
+            .then((palette) => { if (current === t) syncTermAudio({ palette }); })
+            .catch(() => {});
         $('#npTitle').textContent = t.title;
         $('#npArtist').textContent = t.artist;
         const art = coverUrl(t, 160);
@@ -597,8 +602,10 @@
             index = i;
             const p = programs[i];
             type(p.cmd, typeMs);
-            termMax.hidden = p.name === 'viz';  // it needs the player, which is on this page
-            termMax.href = `helix.html#${p.name}`;
+            // full screen: the music page for the visualizer, the program on its own for the rest
+            termMax.href = p.name === 'viz' ? 'music/' : `helix.html#${p.name}`;
+            termMax.title = p.name === 'viz' ? 'Music page' : 'Full screen';
+            termMax.setAttribute('aria-label', p.name === 'viz' ? 'Open the music page' : 'Open this program full screen');
             await wait(delay);
             term.classList.add('is-live');
             await engine.run(p.name);
@@ -639,6 +646,99 @@
                 termState.textContent = 'command not found';
             }
         };
+        // ---- the window's buttons: green makes it big, yellow small again, red slides it away ----
+        const crateBody = term.closest('.crate-body'), backdrop = $('#termBackdrop'), reopen = $('#termOpen');
+        const EASE = 'cubic-bezier(.22, 1, .36, 1)';
+        let big = false;
+        // FLIP: from where it was to where it is now, as a transform that runs back to nothing
+        const flipFrom = (el, from, ms = 460) => {
+            const to = el.getBoundingClientRect();
+            if (!to.width || !to.height || reduceMotion.matches) return;
+            el.animate([
+                { transformOrigin: 'top left', transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` },
+                { transformOrigin: 'top left', transform: 'none' },
+            ], { duration: ms, easing: EASE });
+        };
+        const bigRect = () => {
+            const narrow = innerWidth < 560;
+            const w = Math.min(1360, innerWidth - (narrow ? 16 : 64)), h = Math.min(880, innerHeight - (narrow ? 24 : 64));
+            return { left: (innerWidth - w) / 2, top: (innerHeight - h) / 2, width: w, height: h };
+        };
+        const placeBig = () => { const r = bigRect(); Object.assign(term.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }); };
+        function zoom() {
+            if (big) return;
+            const from = term.getBoundingClientRect();
+            big = true;
+            placeBig();
+            // the slot is sticky, so it's what has to be in front of the dimmed page
+            term.parentElement.classList.add('is-front');
+            term.classList.add('is-max');
+            root.classList.add('is-term-max');
+            backdrop.hidden = false;
+            requestAnimationFrame(() => backdrop.classList.add('on'));
+            flipFrom(term, from);
+        }
+        function unzoom(animate = true) {
+            if (!big) return false;
+            const from = term.getBoundingClientRect();
+            big = false;
+            term.classList.remove('is-max');
+            root.classList.remove('is-term-max');
+            for (const k of ['left', 'top', 'width', 'height']) term.style[k] = '';
+            backdrop.classList.remove('on');
+            setTimeout(() => { if (!big) { backdrop.hidden = true; term.parentElement.classList.remove('is-front'); } }, 470);
+            if (animate) flipFrom(term, from);
+            return true;
+        }
+        // the playlist's covers glide to where they are after the grid changes
+        const glideCovers = (change) => {
+            const items = $$('#plList > li').filter((li) => { const r = li.getBoundingClientRect(); return r.bottom > -200 && r.top < innerHeight + 200; });
+            const before = new Map(items.map((li) => [li, li.getBoundingClientRect()]));
+            change();
+            if (reduceMotion.matches) return;
+            for (const [li, a] of before) {
+                const b = li.getBoundingClientRect();
+                if (Math.abs(a.left - b.left) < 1 && Math.abs(a.top - b.top) < 1 && Math.abs(a.width - b.width) < 1) continue;
+                li.animate([
+                    { transformOrigin: 'top left', transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width})` },
+                    { transformOrigin: 'top left', transform: 'none' },
+                ], { duration: 560, easing: EASE });
+            }
+        };
+        async function closeTerm() {
+            if (crateBody.classList.contains('is-term-closed') || term.classList.contains('is-away')) return;
+            unzoom(false);
+            term.classList.add('is-away');
+            await wait(380);
+            glideCovers(() => crateBody.classList.add('is-term-closed'));
+            reopen.hidden = false;
+            store.set('stole:term', 'closed');
+        }
+        function openTerm() {
+            if (!crateBody.classList.contains('is-term-closed')) return;
+            term.classList.add('is-away');
+            glideCovers(() => crateBody.classList.remove('is-term-closed'));
+            reopen.hidden = true;
+            store.set('stole:term', 'open');
+            // in from the right, once the grid has made room
+            requestAnimationFrame(() => requestAnimationFrame(() => term.classList.remove('is-away')));
+        }
+        $('#termZoom').addEventListener('click', zoom);
+        $('#termMin').addEventListener('click', () => {
+            // small again; if it's already small, a little shrug
+            if (!unzoom() && !reduceMotion.matches) term.animate([{ transform: 'scale(1)' }, { transform: 'scale(.97)' }, { transform: 'scale(1)' }], { duration: 260, easing: EASE });
+        });
+        $('#termClose').addEventListener('click', closeTerm);
+        reopen.addEventListener('click', openTerm);
+        $('.term-bar').addEventListener('dblclick', (e) => { if (!e.target.closest('button, a')) { if (big) unzoom(); else zoom(); } });
+        backdrop.addEventListener('click', () => unzoom());
+        addEventListener('keydown', (e) => { if (e.key === 'Escape' && big) unzoom(); });
+        addEventListener('resize', () => { if (big) placeBig(); });
+        if (store.get('stole:term') === 'closed') {
+            crateBody.classList.add('is-term-closed');
+            reopen.hidden = false;
+        }
+
         screen.addEventListener('keydown', (e) => {
             if (e.key !== 'Enter' && e.key !== ' ') return;
             e.preventDefault();
@@ -1045,6 +1145,20 @@
     });
 
     // ---- start -------------------------------------------------------------------------
+    // With the same song from the last half hour (here or on the music page), carry on where it
+    // was; otherwise a random one.
 
-    loadTrack(tracks[Math.floor(Math.random() * tracks.length)], false);
+    const saveNowPlaying = () => {
+        if (current) store.set('stole:np', JSON.stringify({ id: current.id, t: audio.currentTime || 0, playing: !audio.paused, at: Date.now() }));
+    };
+    addEventListener('pagehide', saveNowPlaying);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) saveNowPlaying(); });
+    let lastSave = 0;
+    audio.addEventListener('timeupdate', () => { if (Date.now() - lastSave > 3000) { lastSave = Date.now(); saveNowPlaying(); } });
+
+    let np = null;
+    try { np = JSON.parse(store.get('stole:np') || 'null'); } catch { /* not ours */ }
+    const resume = np && Date.now() - np.at < 30 * 60 * 1000 ? tracks.find((x) => x.id === np.id) : null;
+    loadTrack(resume || tracks[Math.floor(Math.random() * tracks.length)], false);
+    if (resume && np.t > 1) audio.addEventListener('loadedmetadata', () => { audio.currentTime = Math.min(np.t, (audio.duration || np.t + 1) - 1); renderTime(); }, { once: true });
 })();

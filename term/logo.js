@@ -93,8 +93,8 @@ function solid(inside, x0, x1, edge, step) {
 
 export function create({ rng }) {
     const R = rng(32);
-    const body = solid(inBody, 3, 29, BODY_EDGE, 0.42).map((p) => ({ p, piece: false }));
-    const piece = solid(inPiece, -4.5, 4.5, PIECE_EDGE, 0.42).map((p) => ({ p, piece: true }));
+    const body = solid(inBody, 3, 29, BODY_EDGE, 0.3).map((p) => ({ p, piece: false }));
+    const piece = solid(inPiece, -4.5, 4.5, PIECE_EDGE, 0.3).map((p) => ({ p, piece: true }));
     const all = body.concat(piece);
     // where each point flies in from: out to the sides and behind, in a swirl
     for (const q of all) {

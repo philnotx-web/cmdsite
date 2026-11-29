@@ -40,16 +40,16 @@ export function create({ rng }) {
         return p;
     };
     for (const strand of [0, 1]) {
-        for (let i = 0; i <= 560; i++) {
-            for (let k = 0; k < 9; k++) points.push(scatter({ kind: 0, strand, u: i / 560, v: (k / 8) * 2 - 1 }));
+        for (let i = 0; i <= 960; i++) {
+            for (let k = 0; k < 12; k++) points.push(scatter({ kind: 0, strand, u: i / 960, v: (k / 11) * 2 - 1 }));
         }
     }
     for (let n = 0; n < RUNGS; n++) {
         const base = 'ATGC'[Math.floor(R() * 4)];
         const u = 0.02 + ((n + 0.5) / RUNGS) * 0.96;
-        for (let s = 0; s <= 30; s++) {
-            const f = 0.05 + (s / 30) * 0.9;  // from one backbone's inner edge to the other's
-            for (const off of [-0.5, 0.5]) points.push(scatter({ kind: 1, u, f, off, letter: f < 0.5 ? base : PAIR[base] }));
+        for (let s = 0; s <= 48; s++) {
+            const f = 0.05 + (s / 48) * 0.9;  // from one backbone's inner edge to the other's
+            for (const off of [-0.6, 0, 0.6]) points.push(scatter({ kind: 1, u, f, off, letter: f < 0.5 ? base : PAIR[base] }));
         }
     }
 
