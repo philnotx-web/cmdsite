@@ -3,17 +3,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>helix · stole.cc</title>
+    <title>terminal · stole.cc</title>
     <meta name="theme-color" content="#04050a">
     <link rel="icon" href="icon.svg" type="image/svg+xml">
     <link rel="icon" href="icon-32.png" sizes="32x32" type="image/png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
-    <link rel="modulepreload" href="helix.js">
+    <link rel="modulepreload" href="term/engine.js">
     <style>
         html, body { margin: 0; height: 100%; background: #04050a; overflow: hidden; }
-        #helix { position: fixed; inset: 0; }
-        .helix-canvas { display: block; cursor: grab; touch-action: pan-y; animation: in .6s ease-out both; }
-        .helix-canvas.is-dragging { cursor: grabbing; }
+        #screen { position: fixed; inset: 0; cursor: pointer; }
+        .term-canvas { position: absolute; inset: 0; display: block; touch-action: pan-y; animation: in .6s ease-out both; transition: opacity .3s ease-out; }
+        .term-canvas.is-off { opacity: 0; transition-duration: .12s; }
+        .term-canvas.is-dragging { cursor: grabbing; }
         @keyframes in { from { opacity: 0; } }
         .home {
             position: fixed; left: 20px; bottom: 16px;
@@ -25,12 +26,23 @@
     </style>
 </head>
 <body>
-    <div id="helix"></div>
+    <div id="screen"></div>
     <a class="home" href="./">&larr; stole.cc</a>
     <script type="module">
-        import { createHelix } from './helix.js';
-        const helix = createHelix(document.getElementById('helix'), { reduceMotion: matchMedia('(prefers-reduced-motion: reduce)') });
-        addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); helix.restart(); } });
+        // one of the terminal's programs, full screen: the one named after the # (the helix by
+        // default); a click goes on to the next, Space starts the one that's running over
+        import { createTerm, PROGRAMS } from './term/engine.js';
+        const shown = PROGRAMS.filter((p) => p.name !== 'viz');  // the visualizer needs the player on the homepage
+        const at = () => Math.max(0, shown.findIndex((p) => p.name === location.hash.slice(1)));
+        let i = at();
+        const term = createTerm(document.getElementById('screen'), {
+            reduceMotion: matchMedia('(prefers-reduced-motion: reduce)'),
+            onClick() { i = (i + 1) % shown.length; history.replaceState(null, '', `#${shown[i].name}`); go(); },
+        });
+        const go = () => { term.stop(); setTimeout(() => term.run(shown[i].name), 150); };
+        addEventListener('hashchange', () => { i = at(); go(); });
+        addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); term.run(shown[i].name); } });
+        term.run(shown[i].name);
     </script>
 </body>
 </html>

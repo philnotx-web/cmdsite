@@ -169,6 +169,9 @@
 
     let actx; // undefined = not tried yet, null = unavailable
     let gain = null;
+    // what the terminal's visualizer reads; sink is the terminal, once it's there
+    const termAudio = { analyser: null, audio, playing: false, track: null, sink: null };
+    const syncTermAudio = (part) => { Object.assign(termAudio, part); termAudio.sink?.setAudio(part); };
 
     function ensureAudioGraph() {
         if (actx !== undefined) return;
@@ -190,6 +193,12 @@
             gain = actx.createGain();
             src.connect(gain).connect(actx.destination);
             applyVolume();
+            // before the volume, so the visualizer shows the music however loud it's turned
+            const analyser = actx.createAnalyser();
+            analyser.fftSize = 2048;
+            analyser.smoothingTimeConstant = 0.72;
+            src.connect(analyser);
+            syncTermAudio({ analyser });
         } catch {
             gain = null;
         }
@@ -227,6 +236,7 @@
 
     function setPlaying(p) {
         playing = p;
+        syncTermAudio({ playing: p });
         player.classList.toggle('is-playing', p);
         document.body.classList.toggle('is-playing-page', p);
         playBtn.setAttribute('aria-label', p ? 'Pause' : 'Play');
@@ -297,6 +307,7 @@
 
     function renderTrackInfo() {
         const t = current;
+        syncTermAudio({ track: t });
         $('#npTitle').textContent = t.title;
         $('#npArtist').textContent = t.artist;
         const art = coverUrl(t, 160);
@@ -553,40 +564,96 @@
     scrollTurnQuery.addEventListener('change', queueScrollTurn);
 
     // ---- the terminal beside the playlist ------------------------------------------------------
-    // When it first comes into view, ./helix types itself out and then runs: a DNA helix in
-    // glowing ASCII (helix.js, loaded only then). Its status line says what it's doing.
+    // When it first comes into view, ./helix types itself out and runs. A click on the screen (or
+    // Enter / Space on it) stops what's running, types the next program's command and runs that:
+    // a DNA helix, a fire lily, a visualizer of the song that's playing, the stole.cc mark in 3D.
+    // The programs are in term/; each is loaded the first time it runs. The status line below says
+    // what it's doing.
 
     const term = $('#term');
     if (term) {
-        const termState = $('#termState'), termFps = $('#termFps'), termTitle = $('#termTitle');
-        const STATES = { sequencing: 'sequencing…', assembling: 'assembling…', spinning: 'running', dispersing: 'dispersing…', idle: 'restarting…', still: 'paused' };
-        const run = () => {
-            term.classList.add('is-run');
-            const typed = new Promise((done) => setTimeout(done, reduceMotion.matches ? 0 : 1100));
-            Promise.all([import('./helix.js'), typed])
-                .then(([{ createHelix }]) => {
-                    term.classList.add('is-live');
-                    createHelix($('#helixHost'), {
-                        reduceMotion,
-                        background: getComputedStyle(term).getPropertyValue('--t-bg').trim(),
-                        onStatus({ state, fps, cols, rows }) {
-                            termState.textContent = STATES[state] || state;
-                            termFps.textContent = fps ? `${fps} fps` : '';
-                            termTitle.textContent = `terminal — ${cols}×${rows}`;
-                        },
-                    });
-                })
-                .catch(() => { termState.textContent = 'helix: command not found'; });
+        const screen = $('#termScreen'), cmdEl = $('#termCmd'), intEl = $('#termInt');
+        const termState = $('#termState'), termFps = $('#termFps'), termTitle = $('#termTitle'), termMax = $('#termMax');
+        const STATES = {
+            sequencing: 'sequencing…', assembling: 'assembling…', dispersing: 'dispersing…', restarting: 'restarting…',
+            igniting: 'igniting…', blooming: 'blooming…', 'burning out': 'burning out…', waiting: 'waiting for a song…', still: 'paused',
         };
+        let engine = null, programs = [], index = 0, busy = false;
+        const wait = (ms) => new Promise((done) => setTimeout(done, reduceMotion.matches ? 0 : ms));
+
+        // type a command at the prompt: the CSS types it in steps, as fast as asked
+        function type(cmd, ms) {
+            cmdEl.textContent = cmd;
+            cmdEl.style.setProperty('--n', cmd.length);
+            cmdEl.style.setProperty('--type', `${ms}ms`);
+            cmdEl.style.setProperty('--type-delay', '60ms');
+            term.classList.remove('is-run', 'is-live');
+            void cmdEl.offsetWidth;
+            term.classList.add('is-run');
+            termState.textContent = 'ready';
+            termFps.textContent = '';
+        }
+        async function start(i, typeMs, delay) {
+            index = i;
+            const p = programs[i];
+            type(p.cmd, typeMs);
+            termMax.hidden = p.name === 'viz';  // it needs the player, which is on this page
+            termMax.href = `helix.html#${p.name}`;
+            await wait(delay);
+            term.classList.add('is-live');
+            await engine.run(p.name);
+            engine.preload(programs[(i + 1) % programs.length].name);
+        }
+        async function next() {
+            if (busy || !engine) return;
+            busy = true;
+            engine.stop();
+            intEl.hidden = false;  // ^C
+            await wait(180);
+            intEl.hidden = true;
+            try { await start((index + 1) % programs.length, 380, 520); }
+            finally { busy = false; }
+        }
+
+        const boot = async () => {
+            term.classList.add('is-run');
+            try {
+                const [mod] = await Promise.all([import('./term/engine.js'), wait(1100)]);
+                programs = mod.PROGRAMS;
+                engine = mod.createTerm(screen, {
+                    reduceMotion,
+                    background: getComputedStyle(term).getPropertyValue('--t-bg').trim(),
+                    onClick: () => next().catch(() => { termState.textContent = 'command not found'; }),
+                    onStatus({ state, fps, cols, rows }) {
+                        termState.textContent = STATES[state] || state;
+                        termFps.textContent = fps ? `${fps} fps` : '';
+                        termTitle.textContent = `terminal — ${cols}×${rows}`;
+                    },
+                });
+                engine.setAudio(termAudio);
+                termAudio.sink = engine;
+                term.classList.add('is-live');
+                await engine.run(programs[0].name);
+                engine.preload(programs[1].name);
+            } catch {
+                termState.textContent = 'command not found';
+            }
+        };
+        screen.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            e.stopPropagation();  // Space here is for the terminal, not the player
+            next().catch(() => { termState.textContent = 'command not found'; });
+        });
         if ('IntersectionObserver' in window) {
             const io = new IntersectionObserver(([e]) => {
                 if (!e.isIntersecting) return;
                 io.disconnect();
-                run();
+                boot();
             }, { threshold: .35 });
             io.observe(term);
         } else {
-            run();
+            boot();
         }
     }
 
