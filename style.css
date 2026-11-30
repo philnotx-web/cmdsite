@@ -2,6 +2,14 @@
 
 /* ---- font: Inter, served from here; its optical sizes keep big type tight and small type open */
 
+/* Tektur (OFL, see fonts/OFL-Tektur.txt): the name at the top left */
+@font-face {
+    font-family: 'Tektur';
+    font-style: normal;
+    font-display: swap;
+    font-weight: 700;
+    src: url('fonts/tektur-latin-700-normal.woff2') format('woff2');
+}
 @font-face {
     font-family: 'Inter';
     src: url('fonts/inter-latin-opsz-normal.woff2') format('woff2-variations');
@@ -255,7 +263,7 @@ button, input { font: inherit; color: inherit; }
 
 /* the little equalizer at the top left (mini-eq.js) */
 .brand { display: inline-block; line-height: 0; user-select: none; -webkit-user-select: none; }
-.mini-eq { display: block; width: 160px; height: 46px; }
+.mini-eq { display: block; width: 168px; height: 44px; }
 
 .top-end { display: flex; align-items: center; gap: 20px; }
 .clock { font-size: 13px; }
@@ -1221,7 +1229,7 @@ button.term-max { padding: 0; border: 0; background: transparent; cursor: pointe
     .wrap { width: calc(100% - 32px); }
     .top { height: 60px; }
     .clock { display: none; }
-    .mini-eq { width: 132px; height: 38px; }
+    .mini-eq { width: 136px; height: 36px; }
     .about { font-size: 17px; margin: 22px 0 34px; }
     .link { grid-template-columns: 36px minmax(0, 1fr); gap: 12px; }
     .ico { width: 36px; height: 36px; }
