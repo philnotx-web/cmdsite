@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Not found · stole.cc</title>
+    <meta name="robots" content="noindex">
+    <meta name="theme-color" content="#f4f4f1">
+    <!-- served for any missing address, however deep: so every path here starts at the root -->
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <link rel="icon" href="/icon-32.png" sizes="32x32" type="image/png">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+
+    <!-- the same theme as the homepage: the saved choice, else the system's -->
+    <script>
+        (function () {
+            var t = null;
+            try { t = localStorage.getItem('stole:theme'); } catch (e) {}
+            if (!/^(light|dark|sky)$/.test(t || '')) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            document.documentElement.dataset.theme = t;
+        })();
+    </script>
+    <link rel="preload" href="/fonts/inter-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/style.css">
+    <style>
+        html, body { height: 100%; }
+        body { display: flex; flex-direction: column; }
+        .lost {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 22px;
+            padding: 48px 24px;
+            text-align: center;
+        }
+        /* 404 in the equalizer's bars, growing up from the bottom like the one on the homepage */
+        .lost-eq { width: min(200px, 54vw); height: min(96px, 26vw); }
+        .lost h1 {
+            margin: 6px 0 0;
+            font-size: clamp(30px, 6vw, 44px);
+            font-weight: 650;
+            line-height: 1.05;
+            letter-spacing: -.035em;
+            animation: up .6s var(--out) .55s both;
+        }
+        .lost p { max-width: 30em; margin: 0; color: var(--ink-2); font-size: 16.5px; animation: up .6s var(--out) .62s both; }
+        .lost code {
+            padding: 2px 7px;
+            border-radius: 6px;
+            background: var(--surface-2, rgba(127, 127, 127, .12));
+            font: 500 .88em ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+            word-break: break-all;
+        }
+        .lost .go { display: flex; gap: 10px; margin-top: 6px; animation: up .6s var(--out) .7s both; }
+        .lost .btn { height: 42px; padding: 0 20px; font-size: 14px; }
+        .lost .btn-solid { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+        .lost .btn-solid:hover { transform: translateY(-1px); box-shadow: var(--shadow-lift); }
+        .lost .btn-arrow { display: inline-block; transition: transform .25s var(--out); }
+        .lost .btn-solid:hover .btn-arrow { transform: translateX(-3px); }
+        @keyframes up { from { opacity: 0; transform: translateY(10px); } }
+        .lost-foot { padding: 24px; text-align: center; font-size: 13px; color: var(--ink-3); }
+        @media (prefers-reduced-motion: reduce) { .lost h1, .lost p, .lost .go { animation: none; } }
+    </style>
+</head>
+<body>
+    <main class="lost">
+        <canvas class="lost-eq" id="eq" role="img" aria-label="404"></canvas>
+        <h1>Nothing to hear here.</h1>
+        <p>There's no page at <code id="path">this address</code>. Maybe it moved, maybe it never was.
+            Everything that is — the playlist, the turntable and how to reach me — is on the homepage.</p>
+        <div class="go">
+            <a class="btn btn-solid" href="/"><span class="btn-arrow" aria-hidden="true">←</span> Back to stole.cc</a>
+        </div>
+    </main>
+    <footer class="lost-foot">© 2026 stole.cc</footer>
+
+    <script type="module">
+        import { createMiniEq } from '/mini-eq.js';
+        // the address that wasn't found, as it was asked for
+        const path = decodeURIComponent(location.pathname + location.search);
+        if (path && path !== '/') document.getElementById('path').textContent = `stole.cc${path}`;
+        // the site's own colours for the bars: its ink, then the colours of the wordmark's dot and tld
+        const probe = (v) => {
+            const s = document.createElement('span');
+            s.style.color = `var(${v})`;
+            document.body.appendChild(s);
+            const m = (getComputedStyle(s).color.match(/\d+(\.\d+)?/g) || [128, 128, 128]).slice(0, 3).map(Number);
+            s.remove();
+            return m;
+        };
+        const palette = () => ({ low: probe('--ink'), mid: probe('--wm-tld'), high: probe('--wm-dot'), w: [0.5, 0.25, 0.25] });
+        createMiniEq(document.getElementById('eq'), {
+            reduceMotion: matchMedia('(prefers-reduced-motion: reduce)'),
+            audio: { palette: palette() },
+            text: '404',
+            barWidth: 0.8,  // wider bars than the homepage's: three big figures, read at a glance
+        });
+    </script>
+</body>
+</html>

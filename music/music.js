@@ -208,15 +208,29 @@ $('#playBtn').addEventListener('click', toggle);
 $('#nextBtn').addEventListener('click', () => next());
 $('#prevBtn').addEventListener('click', prev);
 start.addEventListener('click', () => { wantPlay = true; play(); });
+// Space and K play and pause, J and L (or the arrows) go back and forward five seconds, N and P
+// change songs, E the visualizer. A button reached with Tab still takes Space for itself.
+let focusByPointer = false;  // how the focus got where it is: a click, or Tab
+document.addEventListener('pointerdown', () => { focusByPointer = true; }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Tab') focusByPointer = false; }, true);
 document.addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'INPUT') return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    if (t.tagName === 'INPUT' && t.type !== 'range') return;
     const k = e.key.toLowerCase();
-    if (e.code === 'Space' && e.target.tagName !== 'BUTTON') { e.preventDefault(); toggle(); }
+    const by = (d) => { if (Number.isFinite(audio.duration)) audio.currentTime = Math.max(0, Math.min(audio.duration - 0.25, audio.currentTime + d)); };
+    if (k === 'j' || e.key === 'ArrowLeft') { e.preventDefault(); by(-5); return; }
+    if (k === 'l' || e.key === 'ArrowRight') { e.preventDefault(); by(5); return; }
+    if (e.repeat) return;
+    const keyboardOnControl = (t.tagName === 'BUTTON' || t.tagName === 'A') && !focusByPointer;
+    if ((e.code === 'Space' && !keyboardOnControl) || k === 'k') {
+        e.preventDefault();
+        if (t.tagName === 'BUTTON' || t.tagName === 'A') t.blur();  // or Space presses it again on the way up
+        toggle();
+    }
     else if (k === 'e') show(STYLES[(STYLES.indexOf(style) + 1) % STYLES.length]);
     else if (k === 'n') next();
     else if (k === 'p') prev();
-    else if (e.key === 'ArrowRight') audio.currentTime = Math.min((audio.duration || 30) - 0.5, audio.currentTime + 5);
-    else if (e.key === 'ArrowLeft') audio.currentTime = Math.max(0, audio.currentTime - 5);
 });
 if ('mediaSession' in navigator) {
     const on = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch { /* not supported */ } };

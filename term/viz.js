@@ -8,17 +8,18 @@
 //
 // Options: header: false leaves out the title and progress (when the page shows them itself).
 
-import { clamp01, mix } from './engine.js';
+import { clamp01 } from './engine.js';
+import { weighted } from './audio.js';
 
-const DEFAULT = { low: [40, 214, 255], mid: [255, 70, 210], high: [255, 138, 36] };  // cyan, magenta, orange
+const DEFAULT = { low: [40, 214, 255], mid: [255, 70, 210], high: [255, 138, 36], w: [1 / 3, 1 / 3, 1 / 3] };  // cyan, magenta, orange
 
 const fmt = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
 
 export function create(env, options = {}) {
     const header = options.header !== false;
     let freq = null, wave = null, levels = [], peaks = [], peakVel = [], live = 0, bassAvg = 0, pulse = 0;
-    const pal = { low: [...DEFAULT.low], mid: [...DEFAULT.mid], high: [...DEFAULT.high] };
-    const heat = (k) => (k < 0.5 ? mix(pal.low, pal.mid, k * 2) : mix(pal.mid, pal.high, (k - 0.5) * 2));
+    const pal = { low: [...DEFAULT.low], mid: [...DEFAULT.mid], high: [...DEFAULT.high], w: [...DEFAULT.w] };
+    const heat = (k) => weighted(pal, k);
 
     return {
         frame(g) {
@@ -27,6 +28,7 @@ export function create(env, options = {}) {
             // the colours drift to the cover's, over about half a second
             const want = a.palette || DEFAULT;
             for (const k of ['low', 'mid', 'high']) for (let j = 0; j < 3; j++) pal[k][j] += (want[k][j] - pal[k][j]) * Math.min(1, g.reduce ? 1 : dt * 3);
+            for (let j = 0; j < 3; j++) pal.w[j] += ((want.w || DEFAULT.w)[j] - pal.w[j]) * Math.min(1, g.reduce ? 1 : dt * 3);
             const an = a.analyser;
             const playing = !!(a.playing && an);
             // fade between live and idle, so a pause lets the bars sink rather than vanish

@@ -12,12 +12,12 @@
 //
 // With nothing playing everything breathes gently, so a visualizer never lies dead.
 
-const DEFAULT = { low: [124, 77, 255], mid: [176, 92, 255], high: [64, 224, 255] };  // violet to cyan
+const DEFAULT = { low: [124, 77, 255], mid: [176, 92, 255], high: [64, 224, 255], w: [1 / 3, 1 / 3, 1 / 3] };  // violet to cyan
 
 export function reader(defaults = DEFAULT) {
     let freq = null, time = null, hz = 23.4, bassAvg = 0, lastBeat = 0, now = 0, dt = 0.016;
     const wave = new Float32Array(512);
-    const pal = { low: [...defaults.low], mid: [...defaults.mid], high: [...defaults.high] };
+    const pal = { low: [...defaults.low], mid: [...defaults.mid], high: [...defaults.high], w: [...(defaults.w || [1 / 3, 1 / 3, 1 / 3])] };
     const raw = (lo, hi) => {  // the loudest bin between two frequencies, 0..1
         if (!freq) return 0;
         let m = 0;
@@ -64,6 +64,8 @@ export function reader(defaults = DEFAULT) {
             // the colours drift to the cover's
             const want = au.palette || defaults;
             for (const k of ['low', 'mid', 'high']) for (let j = 0; j < 3; j++) pal[k][j] = ease(pal[k][j], want[k][j], 3, 3);
+            const ww = want.w || [1 / 3, 1 / 3, 1 / 3];
+            for (let j = 0; j < 3; j++) pal.w[j] = ease(pal.w[j], ww[j], 3, 3);
         },
         // n bands, log-spaced from 40 Hz to 15 kHz, rising fast and falling slowly
         bands(out, up = 28, down = 7) {
@@ -77,14 +79,20 @@ export function reader(defaults = DEFAULT) {
             }
             return out;
         },
-        // a colour along the palette, k from 0 (low) to 1 (high), as numbers
-        colour(k) {
-            k = Math.max(0, Math.min(1, k));
-            const [x, y, t] = k < 0.5 ? [pal.low, pal.mid, k * 2] : [pal.mid, pal.high, (k - 0.5) * 2];
-            return [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t];
-        },
+        // a colour along the palette, k from 0 to 1, as numbers: each colour takes as much of the
+        // way as it has of the cover, blending into the next around where they meet
+        colour(k) { return weighted(pal, k); },
     };
     return a;
+}
+
+export function weighted(pal, k) {
+    k = Math.max(0, Math.min(1, k));
+    const [w0, w1] = pal.w || [1 / 3, 1 / 3, 1 / 3];
+    const c0 = w0 / 2, c1 = w0 + w1 / 2, c2 = w0 + w1 + (1 - w0 - w1) / 2;  // where each is purest
+    const [x, y, t] = k <= c0 ? [pal.low, pal.low, 0] : k <= c1 ? [pal.low, pal.mid, (k - c0) / (c1 - c0)] : k <= c2 ? [pal.mid, pal.high, (k - c1) / (c2 - c1)] : [pal.high, pal.high, 0];
+    const e = t * t * (3 - 2 * t);
+    return [x[0] + (y[0] - x[0]) * e, x[1] + (y[1] - x[1]) * e, x[2] + (y[2] - x[2]) * e];
 }
 
 export const rgba = (c, alpha = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${alpha.toFixed(3)})`;

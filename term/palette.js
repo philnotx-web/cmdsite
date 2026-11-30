@@ -5,9 +5,11 @@
 //
 // The cover is drawn small onto a hidden canvas (Apple's image server allows that) and its pixels
 // sorted into hue buckets, weighted by how colourful they are. The three strongest hues that are
-// far enough apart become the palette, each brightened and saturated so it glows: low for the
-// bottom of the bars, mid for the middle, high for the tops. A cover with hardly any colour (black
-// and white art) gets a cool palette tinted by whatever colour it has. Results are cached.
+// far enough apart become the palette, each brightened and saturated so it glows: low is the one
+// there's most of, then mid, then high. w holds how much of the cover's colour each one really is
+// (a cover that's nearly all blue with a speck of red gives red only a sliver of every gradient).
+// A cover with hardly any colour (black and white art) gets a cool palette tinted by whatever
+// colour it has. Results are cached.
 
 const cache = new Map();
 
@@ -29,7 +31,7 @@ const glowing = (h, s, l) => toRgb(h, Math.max(0.62, Math.min(1, s * 1.25)), Mat
 
 function fromPixels(data) {
     const BUCKETS = 24;
-    const weight = new Float32Array(BUCKETS), sum = Array.from({ length: BUCKETS }, () => [0, 0, 0, 0]);
+    const weight = new Float32Array(BUCKETS), count = new Float32Array(BUCKETS), sum = Array.from({ length: BUCKETS }, () => [0, 0, 0, 0]);
     let colourful = 0, n = 0, warm = 0;
     for (let i = 0; i < data.length; i += 4) {
         if (data[i + 3] < 128) continue;
@@ -41,6 +43,7 @@ function fromPixels(data) {
         colourful++;
         const b = Math.floor(h / (360 / BUCKETS)) % BUCKETS;
         weight[b] += v * v;
+        count[b]++;
         const acc = sum[b];
         acc[0] += h * v; acc[1] += s * v; acc[2] += l * v; acc[3] += v;
         warm += h < 60 || h > 300 ? 1 : 0;
@@ -53,17 +56,23 @@ function fromPixels(data) {
         const [hh, ss, ll, w] = sum[b];
         const h = hh / w;
         if (picked.some((p) => Math.min(Math.abs(p[0] - h), 360 - Math.abs(p[0] - h)) < 45)) continue;
-        picked.push([h, ss / w, ll / w, weight[b]]);
+        // how much of the cover is this colour: its bucket and the two next to it
+        const share = count[b] + count[(b + 1) % BUCKETS] + count[(b + BUCKETS - 1) % BUCKETS];
+        picked.push([h, ss / w, ll / w, share]);
     }
     if (colourful < n * 0.04 || !picked.length) return null;  // black and white
     // fill up with neighbours of the main hue if there were fewer than three
     while (picked.length < 3) {
-        const [h, s, l] = picked[0];
-        picked.push([(h + (picked.length === 1 ? 40 : -40) + 360) % 360, s, l, 0]);
+        const [h, s, l, share] = picked[0];
+        picked.push([(h + (picked.length === 1 ? 25 : -25) + 360) % 360, s, l, share * 0.12]);
     }
-    // the most there goes in the middle, the next at the bottom, the third at the top
+    // their real shares, each at least a sliver so it still shows
+    const total = picked.reduce((t, p) => t + p[3], 0) || 1;
+    let w = picked.map((p) => Math.max(0.04, p[3] / total));
+    const wt = w.reduce((t, x) => t + x, 0);
+    w = w.map((x) => x / wt);
     const [a, b, c] = picked;
-    return { low: glowing(b[0], b[1], b[2]), mid: glowing(a[0], a[1], a[2]), high: glowing(c[0], c[1], c[2]), warm: warm / Math.max(1, colourful) };
+    return { low: glowing(a[0], a[1], a[2]), mid: glowing(b[0], b[1], b[2]), high: glowing(c[0], c[1], c[2]), w, warm: warm / Math.max(1, colourful) };
 }
 
 // for covers with no colour to speak of: cool and pale, leaning to the track's own accent if it has one
@@ -74,7 +83,7 @@ function plain(fallback) {
         const [fh, fs] = toHsl(r, g, b);
         if (fs > 0.2) h = fh;
     }
-    return { low: toRgb(h, 0.7, 0.55), mid: toRgb((h + 50) % 360, 0.55, 0.64), high: toRgb((h + 160) % 360, 0.6, 0.66), warm: 0 };
+    return { low: toRgb(h, 0.7, 0.55), mid: toRgb((h + 50) % 360, 0.55, 0.64), high: toRgb((h + 160) % 360, 0.6, 0.66), w: [0.6, 0.3, 0.1], warm: 0 };
 }
 
 export function coverPalette(url, fallback) {
