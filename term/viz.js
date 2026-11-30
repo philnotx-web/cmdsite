@@ -68,7 +68,11 @@ export function create(env, options = {}) {
             // the bass makes the glow pulse: how far it is above its own average
             bassAvg += (bass - bassAvg) * Math.min(1, dt * 1.5);
             pulse = Math.max(pulse * Math.exp(-dt * 6), playing ? clamp01((bass - bassAvg) * 4) : 0);
-            g.glow = 1 + pulse * 0.7;
+            // the louder and fuller it is, the less glow: the screen must never burn out to white
+            let fill = 0;
+            for (let i = 0; i < nBars; i++) fill += levels[i];
+            fill /= nBars;
+            g.glow = Math.max(0.45, 0.95 + pulse * 0.08 - fill * 0.75);
 
             // ---- header: what's playing, and how far in ----
             const tr = a.track;

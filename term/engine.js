@@ -12,6 +12,11 @@
 //
 // A program module exports create(env, options) returning { frame(g) }, where frame draws into g
 // and returns what it's doing (a word for the status line). See the g object below.
+//
+// Or it's a smooth one: { vector: true, draw(ctx, w, h, g) } draws lines and shapes with a canvas
+// context instead of characters, on a canvas of its own above the other (sharp, at full
+// resolution); the glow is made from it the same way. The visualizers are these, apart from the
+// one in characters (viz).
 
 export const PROGRAMS = [
     { name: 'helix', cmd: './helix --glow' },
@@ -19,7 +24,12 @@ export const PROGRAMS = [
     { name: 'dragon', cmd: './dragon --fire' },
     { name: 'ouroboros', cmd: './ouroboros --loop' },
     { name: 'rain', cmd: './make-it-rain' },
-    { name: 'viz', cmd: './viz --live' },
+    { name: 'viz', cmd: './viz --ascii', viz: true },
+    { name: 'terrain', cmd: './viz --terrain', viz: true },
+    { name: 'ring', cmd: './viz --ring', viz: true },
+    { name: 'waves', cmd: './viz --waves', viz: true },
+    { name: 'orb', cmd: './viz --orb', viz: true },
+    { name: 'bars', cmd: './viz --bars', viz: true },
     { name: 'logo', cmd: './stole --3d' },
 ];
 
@@ -105,6 +115,8 @@ export function camera({ roll = 0, yaw = 0, tilt = 0, dist = 6, unit, cx, cy }) 
     return c;
 }
 
+export const isViz = (name) => !!PROGRAMS.find((p) => p.name === name)?.viz;
+
 export function createTerm(host, opts = {}) {
     const reduce = opts.reduceMotion;
     const background = /^#[0-9a-f]{6}$/i.test(opts.background || '') ? opts.background : '#04050a';
@@ -112,6 +124,12 @@ export function createTerm(host, opts = {}) {
     const canvas = document.createElement('canvas');
     canvas.className = 'term-canvas';
     host.appendChild(canvas);
+    // the smooth programs draw on this one, over the other; it lets clicks through
+    const vcanvas = document.createElement('canvas');
+    vcanvas.className = 'term-canvas term-vcanvas';
+    vcanvas.style.pointerEvents = 'none';
+    host.appendChild(vcanvas);
+    const vctx = vcanvas.getContext('2d');
     const ctx = canvas.getContext('2d');
     const glowA = document.createElement('canvas');
     const glowB = document.createElement('canvas');
@@ -182,10 +200,12 @@ export function createTerm(host, opts = {}) {
         dpr = Math.min(devicePixelRatio || 1, 2);
         W = Math.max(1, host.clientWidth);
         H = Math.max(1, host.clientHeight);
-        canvas.width = Math.round(W * dpr);
-        canvas.height = Math.round(H * dpr);
-        canvas.style.width = `${W}px`;
-        canvas.style.height = `${H}px`;
+        for (const c of [canvas, vcanvas]) {
+            c.width = Math.round(W * dpr);
+            c.height = Math.round(H * dpr);
+            c.style.width = `${W}px`;
+            c.style.height = `${H}px`;
+        }
         glowA.width = Math.max(1, Math.round(W / 4)); glowA.height = Math.max(1, Math.round(H / 4));
         glowB.width = Math.max(1, Math.round(W / 14)); glowB.height = Math.max(1, Math.round(H / 14));
         // small cells for detail: about 120 across a narrow screen, never smaller than legible
@@ -245,7 +265,9 @@ export function createTerm(host, opts = {}) {
         progStart = performance.now();
         g.spin = 0; spinVel = 0; g.stars = 0; g.glow = 1;
         state = '';
-        canvas.classList.remove('is-off');
+        vctx.setTransform(1, 0, 0, 1, 0, 0);
+        vctx.clearRect(0, 0, vcanvas.width, vcanvas.height);
+        for (const c of [canvas, vcanvas]) c.classList.remove('is-off');
         wake();
     }
     // stop: the screen goes dark until the next run
@@ -254,7 +276,7 @@ export function createTerm(host, opts = {}) {
         prog = null;
         progName = '';
         state = '';
-        canvas.classList.add('is-off');
+        for (const c of [canvas, vcanvas]) c.classList.add('is-off');
     }
     // load a program's code ahead of time, so it starts at once when it's asked for
     const preload = (name) => { if (PROGRAMS.some((p) => p.name === name)) import(`./${name}.js`).catch(() => {}); };
@@ -274,12 +296,47 @@ export function createTerm(host, opts = {}) {
         g.now = now / 1000;
         g.t = (now - progStart) / 1000;
         g.reduce = !!reduce?.matches;
+        if (prog?.vector) {
+            vctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            vctx.globalCompositeOperation = 'source-over';
+            vctx.globalAlpha = 1;
+            vctx.clearRect(0, 0, W, H);
+            vcanvas.dataset.used = '1';
+            const s = prog.draw(vctx, W, H, g) || '';
+            if (s !== state) { state = s; report(); }
+            vctx.setTransform(1, 0, 0, 1, 0, 0);
+            vctx.globalCompositeOperation = 'source-over';
+            vctx.globalAlpha = 1;
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = 1;
+            if (clear) ctx.clearRect(0, 0, canvas.width, canvas.height);
+            else { ctx.fillStyle = background; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+            gctxA.imageSmoothingQuality = 'medium';
+            gctxA.clearRect(0, 0, glowA.width, glowA.height);
+            gctxB.clearRect(0, 0, glowB.width, glowB.height);
+            gctxA.drawImage(vcanvas, 0, 0, glowA.width, glowA.height);
+            gctxB.drawImage(glowA, 0, 0, glowB.width, glowB.height);
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'low';
+            // never more than it was made for: loud passages must not burn out to white
+            const k = Math.max(0, Math.min(1, g.glow));
+            ctx.globalAlpha = 0.85 * k;
+            ctx.drawImage(glowA, 0, 0, canvas.width, canvas.height);
+            ctx.globalAlpha = 0.75 * k;
+            ctx.drawImage(glowB, 0, 0, canvas.width, canvas.height);
+            ctx.globalAlpha = 1;
+            ctx.globalCompositeOperation = 'source-over';
+            return;
+        }
         if (prog) {
             const s = prog.frame(g) || '';
             if (s !== state) { state = s; report(); }
         }
 
-        // the characters, on black
+        // the characters, on black (and nothing on the smooth canvas)
+        if (vcanvas.dataset.used) { vctx.setTransform(1, 0, 0, 1, 0, 0); vctx.clearRect(0, 0, vcanvas.width, vcanvas.height); delete vcanvas.dataset.used; }
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = 1;
@@ -318,9 +375,9 @@ export function createTerm(host, opts = {}) {
         ctx.globalCompositeOperation = 'lighter';
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'low';
-        ctx.globalAlpha = Math.min(1, 0.9 * g.glow);
+        ctx.globalAlpha = Math.min(0.9, 0.9 * g.glow);
         ctx.drawImage(glowA, 0, 0, canvas.width, canvas.height);
-        ctx.globalAlpha = Math.min(1, 0.85 * g.glow);
+        ctx.globalAlpha = Math.min(0.85, 0.85 * g.glow);
         ctx.drawImage(glowB, 0, 0, canvas.width, canvas.height);
         ctx.globalAlpha = 1;
         if (!clear) { ctx.fillStyle = background; ctx.fillRect(0, 0, canvas.width, canvas.height); }

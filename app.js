@@ -575,15 +575,16 @@
     // The programs are in term/; each is loaded the first time it runs. The status line below says
     // what it's doing.
 
+    let termEqualizer = null;  // the E key: the equalizer, full screen (set up below)
     const term = $('#term');
     if (term) {
         const screen = $('#termScreen'), cmdEl = $('#termCmd'), intEl = $('#termInt');
-        const termState = $('#termState'), termFps = $('#termFps'), termTitle = $('#termTitle'), termMax = $('#termMax');
+        const termState = $('#termState'), termFps = $('#termFps'), termTitle = $('#termTitle'), fullBtn = $('#termFull');
         const STATES = {
             sequencing: 'sequencing…', assembling: 'assembling…', dispersing: 'dispersing…', restarting: 'restarting…',
             igniting: 'igniting…', blooming: 'blooming…', 'burning out': 'burning out…', waiting: 'waiting for a song…', still: 'paused',
         };
-        let engine = null, programs = [], index = 0, busy = false;
+        let engine = null, programs = [], index = 0, busy = false, booting = null, lastViz = 'terrain';
         const wait = (ms) => new Promise((done) => setTimeout(done, reduceMotion.matches ? 0 : ms));
 
         // type a command at the prompt: the CSS types it in steps, as fast as asked
@@ -602,31 +603,35 @@
             index = i;
             const p = programs[i];
             type(p.cmd, typeMs);
-            // full screen: the music page for the visualizer, the program on its own for the rest
-            termMax.href = p.name === 'viz' ? 'music/' : `helix.html#${p.name}`;
-            termMax.title = p.name === 'viz' ? 'Music page' : 'Full screen';
-            termMax.setAttribute('aria-label', p.name === 'viz' ? 'Open the music page' : 'Open this program full screen');
+            if (p.viz) lastViz = p.name;
             await wait(delay);
             term.classList.add('is-live');
             await engine.run(p.name);
             engine.preload(programs[(i + 1) % programs.length].name);
         }
-        async function next() {
-            if (busy || !engine) return;
+        // stop what's running (^C), type the other one's command, run it
+        async function switchTo(i) {
+            if (busy || !engine || i < 0) return;
             busy = true;
             engine.stop();
             intEl.hidden = false;  // ^C
             await wait(180);
             intEl.hidden = true;
-            try { await start((index + 1) % programs.length, 380, 520); }
+            try { await start(i, 380, 520); }
             finally { busy = false; }
         }
+        const next = () => switchTo((index + 1) % programs.length);
 
-        const boot = async () => {
+        // the first time: load the engine and run the first program (or the one asked for)
+        const boot = async (first) => {
             term.classList.add('is-run');
             try {
-                const [mod] = await Promise.all([import('./term/engine.js'), wait(1100)]);
+                const [mod] = await Promise.all([import('./term/engine.js'), wait(first ? 0 : 1100)]);
                 programs = mod.PROGRAMS;
+                if (first) {
+                    index = Math.max(0, programs.findIndex((p) => p.name === first));
+                    if (index) { type(programs[index].cmd, 380); await wait(520); }
+                }
                 engine = mod.createTerm(screen, {
                     reduceMotion,
                     background: getComputedStyle(term).getPropertyValue('--t-bg').trim(),
@@ -640,8 +645,9 @@
                 engine.setAudio(termAudio);
                 termAudio.sink = engine;
                 term.classList.add('is-live');
-                await engine.run(programs[0].name);
-                engine.preload(programs[1].name);
+                if (programs[index].viz) lastViz = programs[index].name;
+                await engine.run(programs[index].name);
+                engine.preload(programs[(index + 1) % programs.length].name);
             } catch {
                 termState.textContent = 'command not found';
             }
@@ -739,6 +745,37 @@
             reopen.hidden = false;
         }
 
+        // ---- full screen: the terminal is the whole screen, on this page; where a browser can't
+        // do that for anything but video (iPhones), the big window instead ----
+        const isFull = () => document.fullscreenElement === term;
+        function enterFull() {
+            if (term.requestFullscreen && document.fullscreenEnabled) {
+                unzoom(false);
+                term.requestFullscreen({ navigationUI: 'hide' }).catch(() => zoom());
+            } else {
+                zoom();
+            }
+        }
+        const leaveFull = () => { if (isFull()) document.exitFullscreen(); else unzoom(); };
+        fullBtn.addEventListener('click', () => (isFull() ? leaveFull() : enterFull()));
+        document.addEventListener('fullscreenchange', () => {
+            fullBtn.setAttribute('aria-label', isFull() ? 'Leave full screen' : 'Full screen');
+            fullBtn.title = isFull() ? 'Leave full screen' : 'Full screen';
+        });
+
+        // ---- E: the equalizer, full screen; E again (while it's showing) the next kind of it ----
+        termEqualizer = () => {
+            if (crateBody.classList.contains('is-term-closed')) openTerm();
+            const showing = (isFull() || big) && programs[index]?.viz && engine && !busy;
+            if (!isFull() && !big) enterFull();  // now, while the key press still counts as one
+            (async () => {
+                if (!engine) { await (booting ||= boot(lastViz)); if (programs[index]?.viz) return; }
+                const vizes = programs.map((p, i) => (p.viz ? i : -1)).filter((i) => i >= 0);
+                if (showing) await switchTo(vizes[(vizes.indexOf(index) + 1) % vizes.length]);
+                else if (!programs[index]?.viz) await switchTo(programs.findIndex((p) => p.name === lastViz));
+            })().catch(() => {});
+        };
+
         screen.addEventListener('keydown', (e) => {
             if (e.key !== 'Enter' && e.key !== ' ') return;
             e.preventDefault();
@@ -749,11 +786,11 @@
             const io = new IntersectionObserver(([e]) => {
                 if (!e.isIntersecting) return;
                 io.disconnect();
-                boot();
+                booting ||= boot();
             }, { threshold: .35 });
             io.observe(term);
         } else {
-            boot();
+            booting ||= boot();
         }
     }
 
@@ -780,6 +817,8 @@
             prevTrack();
         } else if (key === 'm' && !typing) {
             cycleTheme();
+        } else if (key === 'e' && !typing) {
+            termEqualizer?.();
         }
     });
 
@@ -1145,20 +1184,6 @@
     });
 
     // ---- start -------------------------------------------------------------------------
-    // With the same song from the last half hour (here or on the music page), carry on where it
-    // was; otherwise a random one.
 
-    const saveNowPlaying = () => {
-        if (current) store.set('stole:np', JSON.stringify({ id: current.id, t: audio.currentTime || 0, playing: !audio.paused, at: Date.now() }));
-    };
-    addEventListener('pagehide', saveNowPlaying);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) saveNowPlaying(); });
-    let lastSave = 0;
-    audio.addEventListener('timeupdate', () => { if (Date.now() - lastSave > 3000) { lastSave = Date.now(); saveNowPlaying(); } });
-
-    let np = null;
-    try { np = JSON.parse(store.get('stole:np') || 'null'); } catch { /* not ours */ }
-    const resume = np && Date.now() - np.at < 30 * 60 * 1000 ? tracks.find((x) => x.id === np.id) : null;
-    loadTrack(resume || tracks[Math.floor(Math.random() * tracks.length)], false);
-    if (resume && np.t > 1) audio.addEventListener('loadedmetadata', () => { audio.currentTime = Math.min(np.t, (audio.duration || np.t + 1) - 1); renderTime(); }, { once: true });
+    loadTrack(tracks[Math.floor(Math.random() * tracks.length)], false);
 })();

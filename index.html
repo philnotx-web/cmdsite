@@ -173,10 +173,6 @@
                         <span class="sr-only">Volume</span>
                         <input type="range" id="vol" min="0" max="100" value="70">
                     </label>
-                    <a class="np-music" href="music/" title="The music page: a big equalizer and a mini player">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h2.5v6H4zM8.5 9H11v11H8.5zM13 4h2.5v16H13zM17.5 11H20v9h-2.5z"/></svg>
-                        <span>music</span>
-                    </a>
                 </div>
             </section>
         </section>
@@ -221,9 +217,9 @@
                             <button class="term-btn term-btn-zoom" type="button" id="termZoom" aria-label="Make the terminal big" title="Bigger"></button>
                         </span>
                         <span class="term-title" id="termTitle">terminal</span>
-                        <a class="term-max" id="termMax" href="helix.html" title="Full screen" aria-label="Open this program full screen">
+                        <button class="term-max" type="button" id="termFull" title="Full screen" aria-label="Full screen">
                             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                        </a>
+                        </button>
                     </div>
                     <div class="term-body">
                         <p class="term-line"><span class="term-user">stole@cc</span> <span class="term-dir">~</span> <span class="term-sign">%</span> <span class="term-cmd" id="termCmd" style="--n: 14">./helix --glow</span><span class="term-int" id="termInt" hidden>^C</span><span class="term-caret term-caret-cmd" aria-hidden="true"></span></p>

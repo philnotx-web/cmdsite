@@ -1,0 +1,90 @@
+// What the music is doing right now, for the smooth visualizers.
+//
+//   const a = reader();
+//   a.update(g);            // once a frame: reads the analyser that term.setAudio was given
+//   a.bands(levels);        // fills a Float32Array with that many bands, bass first, 0..1, eased
+//   a.bass, a.mid, a.high   // energy in each range, 0..1
+//   a.loud                  // all of it together, 0..1
+//   a.beat                  // jumps to 1 on a kick, then dies away
+//   a.wave                  // the waveform, -1..1, 512 points
+//   a.live                  // 1 while playing, easing to 0 when stopped
+//   a.palette               // { low, mid, high } colours, easing to the cover's
+//
+// With nothing playing everything breathes gently, so a visualizer never lies dead.
+
+const DEFAULT = { low: [124, 77, 255], mid: [176, 92, 255], high: [64, 224, 255] };  // violet to cyan
+
+export function reader(defaults = DEFAULT) {
+    let freq = null, time = null, hz = 23.4, bassAvg = 0, lastBeat = 0, now = 0, dt = 0.016;
+    const wave = new Float32Array(512);
+    const pal = { low: [...defaults.low], mid: [...defaults.mid], high: [...defaults.high] };
+    const raw = (lo, hi) => {  // the loudest bin between two frequencies, 0..1
+        if (!freq) return 0;
+        let m = 0;
+        for (let b = Math.max(1, Math.floor(lo / hz)); b <= Math.min(freq.length - 1, Math.ceil(hi / hz)); b++) m = Math.max(m, freq[b]);
+        return m / 255;
+    };
+    const avg = (lo, hi) => {
+        if (!freq) return 0;
+        let s = 0, n = 0;
+        for (let b = Math.max(1, Math.floor(lo / hz)); b <= Math.min(freq.length - 1, Math.ceil(hi / hz)); b++) { s += freq[b]; n++; }
+        return n ? s / n / 255 : 0;
+    };
+    const ease = (from, to, up, down) => from + (to - from) * (1 - Math.exp(-dt * (to > from ? up : down)));
+
+    const a = {
+        live: 0, playing: false, bass: 0, mid: 0, high: 0, loud: 0, beat: 0, wave, palette: pal,
+        update(g) {
+            const au = g.audio || {}, an = au.analyser;
+            dt = g.reduce ? 1 : Math.min(0.05, g.dt || 0.016);
+            now = g.now;
+            a.playing = !!(au.playing && an);
+            a.live = ease(a.live, a.playing ? 1 : 0, 4, 2.5);
+            if (an) {
+                if (!freq || freq.length !== an.frequencyBinCount) { freq = new Uint8Array(an.frequencyBinCount); time = new Uint8Array(an.fftSize); }
+                an.getByteFrequencyData(freq);
+                an.getByteTimeDomainData(time);
+                hz = (an.context?.sampleRate || 48000) / 2 / freq.length;
+            }
+            const L = a.live;
+            const idle = (k) => Math.max(0, 0.12 + 0.08 * Math.sin(now * (1.1 + k) + k * 3)) * (1 - L);
+            a.bass = ease(a.bass, avg(35, 140) * L + idle(0), 22, 7);
+            a.mid = ease(a.mid, avg(250, 2000) * L + idle(1), 18, 6);
+            a.high = ease(a.high, avg(3000, 12000) * 1.6 * L + idle(2) * 0.6, 18, 6);
+            a.loud = Math.min(1, (a.bass + a.mid + a.high) / 2.2);
+            // a kick: the bass jumping well over its own recent average
+            bassAvg += (a.bass - bassAvg) * (1 - Math.exp(-dt * 1.6));
+            if (a.playing && a.bass - bassAvg > 0.12 && now - lastBeat > 0.22) { a.beat = 1; lastBeat = now; }
+            a.beat *= Math.exp(-dt * 5);
+            // the waveform, or a slow swell when there's no sound
+            for (let i = 0; i < 512; i++) {
+                const v = time && L > 0.01 ? (time[Math.floor((i / 512) * time.length * 0.5)] - 128) / 128 : 0;
+                wave[i] = v * L + (1 - L) * 0.25 * Math.sin(now * 1.6 + i * 0.045) * Math.sin(now * 0.7 + i * 0.011);
+            }
+            // the colours drift to the cover's
+            const want = au.palette || defaults;
+            for (const k of ['low', 'mid', 'high']) for (let j = 0; j < 3; j++) pal[k][j] = ease(pal[k][j], want[k][j], 3, 3);
+        },
+        // n bands, log-spaced from 40 Hz to 15 kHz, rising fast and falling slowly
+        bands(out, up = 28, down = 7) {
+            const n = out.length, f0 = Math.log(40), f1 = Math.log(15000), L = a.live;
+            for (let i = 0; i < n; i++) {
+                const lo = Math.exp(f0 + ((f1 - f0) * i) / n), hi = Math.exp(f0 + ((f1 - f0) * (i + 1)) / n);
+                let v = raw(lo, hi);
+                v = Math.max(0, (v - 0.1) / 0.9) ** 1.4 * (0.82 + 0.36 * (i / n));  // a little lift for the highs
+                const idle = (0.1 + 0.07 * Math.sin(now * 1.4 - i * 0.3) + 0.04 * Math.sin(now * 2.7 + i * 0.8)) * (1 - L);
+                out[i] = ease(out[i], Math.max(0, Math.min(1, v * L + idle)), up, down);
+            }
+            return out;
+        },
+        // a colour along the palette, k from 0 (low) to 1 (high), as numbers
+        colour(k) {
+            k = Math.max(0, Math.min(1, k));
+            const [x, y, t] = k < 0.5 ? [pal.low, pal.mid, k * 2] : [pal.mid, pal.high, (k - 0.5) * 2];
+            return [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t];
+        },
+    };
+    return a;
+}
+
+export const rgba = (c, alpha = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${alpha.toFixed(3)})`;
