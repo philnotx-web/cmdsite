@@ -505,7 +505,7 @@
 
     const deckModule = import('./turntable.js');
 
-    // the little equalizer at the top left: the music while it plays, the name when it doesn't
+    // the little equalizer at the top left: the music while it plays, the name in characters when it doesn't
     import('./mini-eq.js')
         .then(({ createMiniEq }) => { miniEq = createMiniEq($('#miniEq'), { reduceMotion, audio: termAudio }); })
         .catch(() => {});
