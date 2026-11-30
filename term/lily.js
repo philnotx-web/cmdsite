@@ -15,8 +15,9 @@ const GLITCH = '#%&$@!?/\\<>{}[]=+*';
 const L = (() => { const l = [-0.4, 0.65, -0.65]; const m = Math.hypot(...l); return l.map((v) => v / m); })();
 
 // the timeline of a round, in seconds
-const INTRO = 2.4, BUD = 0.8, OPEN = 8, HOLD = 12, OUTRO = 2, PAUSE = 0.7;
-const ROUND = INTRO + BUD + OPEN + HOLD + OUTRO + PAUSE;
+// it's there at once, open, so its words can be read: a quick flare of glowing bits, then it burns
+const INTRO = 0.6, HOLD = 16, OUTRO = 2, PAUSE = 0.4;
+const ROUND = INTRO + HOLD + OUTRO + PAUSE;
 const Y_LOW = -1.6, Y_HIGH = 1.5;  // the flower's height, for appearing and going in order
 
 // colours: a fire gradient, then the green parts
@@ -222,10 +223,9 @@ export function create({ rng }) {
             if (!g.reduce) {
                 const r = Math.floor(g.t / ROUND), e = g.t % ROUND;
                 if (r !== round) { round = r; burst = false; prevOpn = 0; }
-                if (e < INTRO) { opn = 0; intro = e / INTRO + 0.02; state = 'igniting'; }
-                else if (e < INTRO + BUD + OPEN) { opn = ease((e - INTRO - BUD) / OPEN); state = 'blooming'; }
-                else if (e < INTRO + BUD + OPEN + HOLD) { opn = 1; state = 'burning'; }
-                else if (e < ROUND - PAUSE) { opn = 1; outro = (e - INTRO - BUD - OPEN - HOLD) / OUTRO; state = 'burning out'; }
+                if (e < INTRO) { opn = 1; intro = e / INTRO + 0.02; state = 'igniting'; }
+                else if (e < INTRO + HOLD) { opn = 1; state = 'burning'; }
+                else if (e < ROUND - PAUSE) { opn = 1; outro = (e - INTRO - HOLD) / OUTRO; state = 'burning out'; }
                 else { outro = 2; state = 'restarting'; }
             }
             build(opn, t);

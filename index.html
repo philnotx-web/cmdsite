@@ -182,7 +182,7 @@
                     <label class="search">
                         <span class="sr-only">Filter songs</span>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-                        <input type="search" id="plFilter" placeholder="Filter" autocomplete="off" spellcheck="false">
+                        <input type="search" id="plFilter" placeholder="Song, artist, album" autocomplete="off" spellcheck="false">
                     </label>
                     <button class="btn term-open" type="button" id="termOpen" hidden><span class="term-open-ico" aria-hidden="true">&gt;_</span>Terminal</button>
                     <a class="btn" id="plOpen" href="#" target="_blank" rel="noopener">Apple Music<span class="btn-arrow" aria-hidden="true">↗</span></a>
@@ -216,12 +216,49 @@
                     </div>
                     <div class="term-body">
                         <p class="term-line"><span class="term-user">stole@cc</span> <span class="term-dir">~</span> <span class="term-sign">%</span> <span class="term-cmd" id="termCmd" style="--n: 14">./helix --glow</span><span class="term-int" id="termInt" hidden>^C</span><span class="term-caret term-caret-cmd" aria-hidden="true"></span></p>
-                        <div class="term-screen" id="termScreen" tabindex="0" role="button" aria-label="ASCII art in the terminal. Click for the next program."></div>
-                        <p class="term-line term-status" aria-hidden="true"><span><span class="term-dot"></span><span id="termState">ready</span><span class="term-caret"></span></span><span class="term-right"><span class="term-hint"></span><span id="termFps"></span></span></p>
+                        <div class="term-screen" id="termScreen" tabindex="0" role="button" aria-label="ASCII art in the terminal. Click, or press Enter, for the next program."></div>
+                        <p class="term-line term-status" aria-hidden="true"><span><span class="term-dot"></span><span id="termState"></span><span class="term-caret"></span></span><span class="term-right"><span class="term-hint"></span><span id="termFps"></span></span></p>
                     </div>
                 </aside>
                 </div>
                 <div class="term-backdrop" id="termBackdrop" hidden></div>
+                <!-- with the big window: the programs on its left (a bar showing where you are, to jump
+                     to any of them), and the player on its right, on the cover's colours, moving with the music -->
+                <nav class="term-nav" id="termNav" aria-label="Programs" hidden>
+                    <span class="tn-track" aria-hidden="true"><span class="tn-thumb" id="tnThumb"></span></span>
+                    <div class="tn-list" id="tnList"></div>
+                </nav>
+                <aside class="side-player" id="sidePlayer" aria-label="Player" hidden>
+                    <canvas class="sp-bg" id="spBg" aria-hidden="true"></canvas>
+                    <div class="sp-body">
+                        <img class="sp-art" id="spArt" alt="">
+                        <div class="sp-text">
+                            <span class="sp-title" id="spTitle">—</span>
+                            <span class="sp-artist" id="spArtist"></span>
+                        </div>
+                        <div class="sp-seek">
+                            <input type="range" id="spSeek" min="0" max="1000" value="0" step="1" aria-label="Position">
+                            <div class="sp-times"><span id="spCur">0:00</span><span id="spDur">0:30</span></div>
+                        </div>
+                        <div class="sp-ctrls">
+                            <button class="sp-btn" type="button" id="spPrev" aria-label="Previous track">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5.9v12.2a.9.9 0 0 1-1.4.8L9.6 12.8a1 1 0 0 1 0-1.6l9-6.1a.9.9 0 0 1 1.4.8Z"/></svg>
+                            </button>
+                            <button class="sp-btn sp-main" type="button" id="spPlay" aria-label="Play">
+                                <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.9l10.2-6.4a1 1 0 0 0 0-1.8L9.5 4.7A1 1 0 0 0 8 5.6Z"/></svg>
+                                <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+                            </button>
+                            <button class="sp-btn" type="button" id="spNext" aria-label="Next track">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5.9v12.2a.9.9 0 0 0 1.4.8l9-6.1a1 1 0 0 0 0-1.6l-9-6.1A.9.9 0 0 0 4 5.9Z"/></svg>
+                            </button>
+                        </div>
+                        <label class="sp-vol">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                            <span class="sr-only">Volume</span>
+                            <input type="range" id="spVol" min="0" max="100" value="70">
+                        </label>
+                    </div>
+                </aside>
             </div>
         </section>
 

@@ -5,7 +5,7 @@ Run from the repository root:  python3 tools/update_playlist.py
 Uses only the standard library, so it runs as is on a GitHub Actions runner.
 
 - Track list, durations, artwork and the cover colours come from the playlist page
-  (music.apple.com), previews from Apple's lookup API (itunes.apple.com).
+  (music.apple.com), previews and album names from Apple's lookup API (itunes.apple.com).
 - Tracks keep a "file" they already had in playlist.js.
 - playlist.js is only rewritten when the tracks changed, so a run without changes
   leaves the file (and its date) alone.
@@ -61,14 +61,15 @@ def playlist_items():
     return tracks
 
 
-def previews(ids):
+def lookup(ids):
+    """Per track id: its preview link and the name of its album, where Apple has them."""
     out = {}
     for i in range(0, len(ids), 150):
         batch = ','.join(ids[i:i + 150])
         res = json.loads(fetch(f'https://itunes.apple.com/lookup?id={batch}&country={COUNTRY}'))
         for r in res.get('results', []):
-            if r.get('trackId') and r.get('previewUrl'):
-                out[str(r['trackId'])] = r['previewUrl']
+            if r.get('trackId'):
+                out[str(r['trackId'])] = {'preview': r.get('previewUrl', ''), 'album': r.get('collectionName', '')}
     return out
 
 
@@ -92,7 +93,7 @@ def old_tracks():
 def build():
     items = playlist_items()
     ids = [it['contentDescriptor']['identifiers']['storeAdamID'] for it in items]
-    prev = previews(ids)
+    info = lookup(ids)
     old = old_tracks()
     tracks = []
     for it, tid in zip(items, ids):
@@ -102,8 +103,9 @@ def build():
             'id': tid,
             'title': it['title'],
             'artist': ', '.join(l['title'] for l in it.get('subtitleLinks', [])) or it.get('artistName', ''),
+            'album': info.get(tid, {}).get('album') or o.get('album', ''),
             'ms': it.get('duration') or 0,
-            'preview': prev.get(tid) or o.get('preview', ''),
+            'preview': info.get(tid, {}).get('preview') or o.get('preview', ''),
             'art': art['url'].replace('{w}x{h}bb.{f}', '512x512bb.jpg'),
             'bg': '#' + art['bgColor'],
             'fg': '#' + art['textColor1'],

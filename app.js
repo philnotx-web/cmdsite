@@ -476,18 +476,24 @@
     });
     setOpen(false, false);
 
-    const fold = (s) => (s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+    // the filter looks through titles, artists and albums ("eversince" finds the whole album).
+    // Case, accents, spaces and punctuation don't count, and with several words each has to be
+    // found somewhere (in any order): "bladee ever" finds Bladee's songs on Eversince.
+    const fold = (s) => (s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+    const haystack = new Map(plRows.map((card) => [card, fold(`${card._track.title} ${card._track.artist} ${card._track.album || ''}`)]));
     $('#plFilter').addEventListener('input', (e) => {
-        const q = fold(e.target.value.trim());
+        const raw = e.target.value.trim();
+        const whole = fold(raw), words = raw.split(/\s+/).map(fold).filter(Boolean);
         let shown = 0;
         plRows.forEach((card) => {
-            const hit = !q || fold(`${card._track.title} ${card._track.artist}`).includes(q);
+            const h = haystack.get(card);
+            const hit = !whole || h.includes(whole) || (words.length > 1 && words.every((w) => h.includes(w)));
             card.parentElement.hidden = !hit;
             if (hit) shown++;
         });
         plEmpty.hidden = shown > 0;
-        plWrap.classList.toggle('is-filtered', !!q); // a search shows every match, folded or not
-        plMore.hidden = !!q;
+        plWrap.classList.toggle('is-filtered', !!whole); // a search shows every match, folded or not
+        plMore.hidden = !!whole;
     });
 
     // ---- the turntable ---------------------------------------------------------------
@@ -556,10 +562,6 @@
     if (term) {
         const screen = $('#termScreen'), cmdEl = $('#termCmd'), intEl = $('#termInt');
         const termState = $('#termState'), termFps = $('#termFps'), termTitle = $('#termTitle'), fullBtn = $('#termFull');
-        const STATES = {
-            sequencing: 'sequencing…', assembling: 'assembling…', dispersing: 'dispersing…', restarting: 'restarting…',
-            igniting: 'igniting…', blooming: 'blooming…', 'burning out': 'burning out…', waiting: 'waiting for a song…', still: 'paused',
-        };
         let engine = null, programs = [], index = 0, busy = false, booting = null, lastViz = 'terrain';
         const wait = (ms) => new Promise((done) => setTimeout(done, reduceMotion.matches ? 0 : ms));
 
@@ -572,7 +574,7 @@
             term.classList.remove('is-run', 'is-live');
             void cmdEl.offsetWidth;
             term.classList.add('is-run');
-            termState.textContent = 'ready';
+            termState.textContent = '';
             termFps.textContent = '';
         }
         async function start(i, typeMs, delay) {
@@ -580,6 +582,7 @@
             const p = programs[i];
             type(p.cmd, typeMs);
             if (p.viz) lastViz = p.name;
+            markNav();
             await wait(delay);
             term.classList.add('is-live');
             await engine.run(p.name);
@@ -612,9 +615,8 @@
                     reduceMotion,
                     background: getComputedStyle(term).getPropertyValue('--t-bg').trim(),
                     onClick: () => next().catch(() => { termState.textContent = 'command not found'; }),
-                    onStatus({ state, fps, cols, rows }) {
-                        termState.textContent = STATES[state] || state;
-                        termFps.textContent = fps ? `${fps} fps` : '';
+                    onStatus({ cols, rows }) {
+                        // the status line stays quiet: no words for what it's doing, no frame rate
                         termTitle.textContent = `terminal — ${cols}×${rows}`;
                     },
                 });
@@ -641,12 +643,36 @@
                 { transformOrigin: 'top left', transform: 'none' },
             ], { duration: ms, easing: EASE });
         };
-        const bigRect = () => {
-            const narrow = innerWidth < 560;
-            const w = Math.min(1360, innerWidth - (narrow ? 16 : 64)), h = Math.min(880, innerHeight - (narrow ? 24 : 64));
-            return { left: (innerWidth - w) / 2, top: (innerHeight - h) / 2, width: w, height: h };
+        // the big window between the list of programs (left) and the player (right); on narrow
+        // screens the list is a row along the top and the player a bar along the foot
+        const nav = $('#termNav'), side = $('#sidePlayer');
+        const px = (r) => ({ left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+        const placeBig = () => {
+            const W = innerWidth, H = innerHeight;
+            if (W >= 1040) {
+                const navW = 176, sideW = Math.min(320, Math.max(270, W * 0.2)), gap = 16, pad = 24;
+                const tw = Math.min(1200, W - pad * 2 - navW - sideW - gap * 2), th = Math.min(880, H - pad * 2);
+                const left = (W - (navW + gap + tw + gap + sideW)) / 2, top = (H - th) / 2;
+                Object.assign(nav.style, px({ left, top, width: navW, height: th }));
+                Object.assign(term.style, px({ left: left + navW + gap, top, width: tw, height: th }));
+                Object.assign(side.style, px({ left: left + navW + gap + tw + gap, top, width: sideW, height: th }));
+                nav.classList.remove('is-row'); side.classList.remove('is-bar');
+            } else {
+                const pad = W < 560 ? 8 : 16, rowH = 46, barH = 112;
+                Object.assign(nav.style, px({ left: pad, top: pad, width: W - pad * 2, height: rowH }));
+                Object.assign(term.style, px({ left: pad, top: pad + rowH + 8, width: W - pad * 2, height: H - pad * 2 - rowH - barH - 16 }));
+                Object.assign(side.style, px({ left: pad, top: H - pad - barH, width: W - pad * 2, height: barH }));
+                nav.classList.add('is-row'); side.classList.add('is-bar');
+            }
         };
-        const placeBig = () => { const r = bigRect(); Object.assign(term.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }); };
+        // the panels come in beside it, and go with it
+        const showPanels = (on) => {
+            for (const el of [nav, side]) {
+                if (on) { el.hidden = false; requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on'))); }
+                else { el.classList.remove('on'); setTimeout(() => { if (!big) el.hidden = true; }, 420); }
+            }
+            if (on) { buildNav(); markNav(); sidePlayer.start(); } else sidePlayer.stop();
+        };
         function zoom() {
             if (big) return;
             const from = term.getBoundingClientRect();
@@ -655,6 +681,7 @@
             // the slot is sticky, so it's what has to be in front of the dimmed page
             term.parentElement.classList.add('is-front');
             term.classList.add('is-max');
+            showPanels(true);
             root.classList.add('is-term-max');
             backdrop.hidden = false;
             requestAnimationFrame(() => backdrop.classList.add('on'));
@@ -667,6 +694,7 @@
             term.classList.remove('is-max');
             root.classList.remove('is-term-max');
             for (const k of ['left', 'top', 'width', 'height']) term.style[k] = '';
+            showPanels(false);
             backdrop.classList.remove('on');
             setTimeout(() => { if (!big) { backdrop.hidden = true; term.parentElement.classList.remove('is-front'); } }, 470);
             if (animate) flipFrom(term, from);
@@ -721,6 +749,121 @@
             reopen.hidden = false;
         }
 
+        // ---- the list of programs: grouped, with a bar showing which is on; a click goes there ----
+        // the list's order: the art first, then the equalizers (the arrow keys follow it)
+        let navOrder = [];
+        function buildNav() {
+            const list = $('#tnList');
+            if (list.childElementCount || !programs.length) return;
+            navOrder = [...programs.keys()].sort((a, b) => (programs[a].viz ? 1 : 0) - (programs[b].viz ? 1 : 0) || a - b);
+            let group = '';
+            navOrder.forEach((i) => {
+                const p = programs[i];
+                const g = p.viz ? 'equalizers' : 'art';
+                if (g !== group) { group = g; const h = document.createElement('span'); h.className = 'tn-group'; h.textContent = g; list.appendChild(h); }
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'tn-item';
+                b.dataset.i = i;
+                b.textContent = p.viz ? (p.name === 'viz' ? 'ascii' : p.name) : p.cmd.replace(/^\.\//, '').split(' ')[0];
+                b.addEventListener('click', () => switchTo(i).catch(() => {}));
+                list.appendChild(b);
+            });
+        }
+        function markNav() {
+            const items = $$('#tnList .tn-item');
+            if (!items.length) return;
+            let on = null;
+            for (const b of items) { const cur = +b.dataset.i === index; b.setAttribute('aria-current', String(cur)); if (cur) on = b; }
+            const thumb = $('#tnThumb');
+            if (on && !nav.classList.contains('is-row')) {
+                thumb.style.top = `${on.offsetTop - $('#tnList').offsetTop}px`;
+                thumb.style.height = `${on.offsetHeight}px`;
+            }
+            if (on && nav.classList.contains('is-row')) on.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+            const pal = termAudio.palette;
+            if (pal) {
+                const css = (c) => `rgb(${c.map(Math.round).join(',')})`;
+                nav.style.setProperty('--tn-a', css(pal.low));
+                nav.style.setProperty('--tn-b', css(pal.high));
+            }
+        }
+
+        // ---- the player beside the big window: on the cover's colours, moving with the music ----
+        const sidePlayer = (() => {
+            const bg = $('#spBg'), bctx = bg.getContext('2d');
+            const spSeek = $('#spSeek'), spVol = $('#spVol'), spText = $('.sp-text');
+            let raf = 0, reader = null, last = 0, shown = null, seekingHere = false;
+            import('./term/audio.js').then((m) => { reader = m.reader(); }).catch(() => {});
+            $('#spPlay').addEventListener('click', toggle);
+            $('#spPrev').addEventListener('click', () => prevTrack());
+            $('#spNext').addEventListener('click', () => nextTrack());
+            spSeek.addEventListener('input', () => { seekingHere = true; paintRange(spSeek); $('#spCur').textContent = fmtTime((spSeek.value / 1000) * duration()); });
+            spSeek.addEventListener('change', () => { seekingHere = false; if (Number.isFinite(audio.duration)) audio.currentTime = (spSeek.value / 1000) * audio.duration; });
+            spVol.addEventListener('input', () => {
+                vol = +spVol.value;
+                volIn.value = vol;
+                paintRange(spVol); paintRange(volIn);
+                applyVolume();
+                store.set('stole:vol', String(vol));
+            });
+            function frame(t) {
+                raf = 0;
+                const now = t / 1000, dt = Math.min(0.05, last ? now - last : 0.016);
+                last = now;
+                // what's on
+                if (current && shown !== current) {
+                    shown = current;
+                    $('#spTitle').textContent = current.title;
+                    $('#spArtist').textContent = current.album ? `${current.artist} · ${current.album}` : current.artist;
+                    const art = coverUrl(current, 600);
+                    if (art) $('#spArt').src = art; else $('#spArt').removeAttribute('src');
+                    spText.classList.remove('is-new'); void spText.offsetWidth; spText.classList.add('is-new');
+                    markNav();
+                }
+                side.classList.toggle('is-playing', !audio.paused);
+                $('#spPlay').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
+                const d = duration(), c = audio.currentTime || 0;
+                if (!seekingHere) { spSeek.value = d ? Math.round((c / d) * 1000) : 0; paintRange(spSeek); $('#spCur').textContent = fmtTime(c); }
+                $('#spDur').textContent = fmtTime(d);
+                if (+spVol.value !== vol) { spVol.value = vol; paintRange(spVol); }
+                // the background: three soft lights in the cover's colours, each as big as it is
+                // there on the cover, drifting, and swelling with the bass, the mids and the highs
+                const W = bg.width = Math.max(8, Math.round((side.clientWidth + 80) / 4)), H = bg.height = Math.max(8, Math.round((side.clientHeight + 80) / 4));
+                if (reader) {
+                    reader.update({ audio: termAudio, dt, now, reduce: reduceMotion.matches });
+                    const pal = reader.palette, w = pal.w || [1 / 3, 1 / 3, 1 / 3];
+                    const dark = pal.low.map((x) => x * 0.25);
+                    bctx.fillStyle = `rgb(${dark.map(Math.round).join(',')})`;
+                    bctx.fillRect(0, 0, W, H);
+                    const S = Math.max(W, H), energy = [reader.bass, reader.mid, reader.high];
+                    ['low', 'mid', 'high'].forEach((k, j) => {
+                        const r = S * (0.3 + 0.75 * w[j]) * (1 + 0.35 * energy[j] + 0.15 * reader.beat);
+                        const x = W * (0.5 + 0.36 * Math.sin(now * 0.17 * (j + 1) + j * 2.1)), y = H * (0.45 + 0.36 * Math.cos(now * 0.13 * (j + 1) + j));
+                        const gr = bctx.createRadialGradient(x, y, 0, x, y, r);
+                        const col = pal[k].map(Math.round).join(',');
+                        gr.addColorStop(0, `rgba(${col},.95)`);
+                        gr.addColorStop(1, `rgba(${col},0)`);
+                        bctx.fillStyle = gr;
+                        bctx.fillRect(0, 0, W, H);
+                    });
+                }
+                if (big && !document.hidden) raf = requestAnimationFrame(frame);
+            }
+            return {
+                start() { spVol.value = vol; paintRange(spVol); shown = null; if (!raf) { last = 0; raf = requestAnimationFrame(frame); } },
+                stop() { if (raf) cancelAnimationFrame(raf); raf = 0; },
+            };
+        })();
+        document.addEventListener('visibilitychange', () => { if (big && !document.hidden) sidePlayer.start(); });
+        // in the big window, the arrow keys go up and down the list
+        addEventListener('keydown', (e) => {
+            if (!big || busy || !engine || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.target.tagName === 'INPUT') return;
+            e.preventDefault();
+            const at = navOrder.indexOf(index), n = navOrder.length;
+            switchTo(navOrder[(at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n]).catch(() => {});
+        });
+
         // ---- the expand icon: the big window too (never the browser's full screen) ----
         fullBtn.addEventListener('click', () => { if (big) unzoom(); else zoom(); });
 
@@ -738,9 +881,8 @@
         };
 
         screen.addEventListener('keydown', (e) => {
-            if (e.key !== 'Enter' && e.key !== ' ') return;
+            if (e.key !== 'Enter') return;  // Space plays and pauses, here too
             e.preventDefault();
-            e.stopPropagation();  // Space here is for the terminal, not the player
             next().catch(() => { termState.textContent = 'command not found'; });
         });
         if ('IntersectionObserver' in window) {
@@ -757,14 +899,35 @@
 
     // ---- keyboard ----------------------------------------------------------------------
 
+    // Space and K play and pause anywhere on the page, J and L go back and forward five seconds.
+    // Only typing in a text field keeps its keys; and a button reached with the keyboard (Tab) still
+    // takes Space for itself, while one that was just clicked with the mouse doesn't.
+    const seekBy = (d) => {
+        if (!Number.isFinite(audio.duration)) return;
+        audio.currentTime = clamp(audio.currentTime + d, 0, Math.max(0, audio.duration - 0.25));
+        renderTime();
+    };
+    // how the focus got where it is: by pointer (a click) or by the keyboard (Tab)
+    let focusByPointer = false;
+    document.addEventListener('pointerdown', () => { focusByPointer = true; }, true);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Tab') focusByPointer = false; }, true);
     document.addEventListener('keydown', (e) => {
-        if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
         const t = e.target;
-        const typing = t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable;
-        const interactive = typing || t.tagName === 'BUTTON' || t.tagName === 'A';
+        const typing = (t.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(t.type)) || t.tagName === 'TEXTAREA' || t.isContentEditable;
         const key = e.key.toLowerCase();
-        if (e.code === 'Space' && !interactive) {
+        if (!typing && (key === 'j' || key === 'l')) {
             e.preventDefault();
+            seekBy(key === 'j' ? -5 : 5);
+            return;
+        }
+        if (e.repeat) return;
+        const keyboardOnControl = (t.tagName === 'BUTTON' || t.tagName === 'A') && !focusByPointer;
+        if ((e.code === 'Space' && !typing && !keyboardOnControl) || (key === 'k' && !typing)) {
+            e.preventDefault();
+            // a button just clicked with the mouse still has the focus: let go of it, or Space
+            // would press it again when the key comes up
+            if (t.tagName === 'BUTTON' || t.tagName === 'A') t.blur();
             toggle();
         } else if (/^[1-3]$/.test(e.key) && !typing) {
             const row = $(`.link[data-key="${e.key}"]`);
