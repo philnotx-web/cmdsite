@@ -74,7 +74,7 @@
     const systemDark = matchMedia('(prefers-color-scheme: dark)');
     const themeColor = $('meta[name="theme-color"]');
     let turntable = null;
-    let logoBox = null;
+    let miniEq = null;  // the little equalizer at the top left
 
     function applyTheme(t, save) {
         root.dataset.theme = t;
@@ -82,15 +82,7 @@
         $$('.theme-pick').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.pick === t)));
         themeColor.content = getComputedStyle(root).getPropertyValue('--bg').trim();
         turntable?.setTheme(readTurntableColors());
-        logoBox?.setTheme(readLogoColors());
-    }
-    function readLogoColors() {
-        const cs = getComputedStyle(root);
-        const v = (n) => cs.getPropertyValue(n).trim();
-        return {
-            ink: v('--ink'), dot: v('--wm-dot'), tld: v('--wm-tld'), glass: v('--glass-tint'),
-            glassA: parseFloat(v('--glass-a')) || .62, dark: root.dataset.theme === 'dark',
-        };
+        miniEq?.theme();
     }
     function readTurntableColors() {
         const cs = getComputedStyle(root);
@@ -171,7 +163,7 @@
     let gain = null;
     // what the terminal's visualizer reads; sink is the terminal, once it's there
     const termAudio = { analyser: null, audio, playing: false, track: null, sink: null };
-    const syncTermAudio = (part) => { Object.assign(termAudio, part); termAudio.sink?.setAudio(part); };
+    const syncTermAudio = (part) => { Object.assign(termAudio, part); termAudio.sink?.setAudio(part); miniEq?.wake(); };
 
     function ensureAudioGraph() {
         if (actx !== undefined) return;
@@ -318,10 +310,6 @@
         const art = coverUrl(t, 160);
         if (art) npArt.src = art; else npArt.removeAttribute('src');
         if (art) flatLabel.src = coverUrl(t, 300);
-        $('#logoTitle').textContent = t.title;
-        logoBox?.setSong(t);
-        const logoArt = $('#logoArt');
-        if (art) logoArt.src = coverUrl(t, 80); else logoArt.removeAttribute('src');
         renderPlayedInfo();
         plRows.forEach((r) => r.classList.toggle('is-current', r._track === t));
         // the title and artist slide in fresh for each song
@@ -511,22 +499,10 @@
 
     const deckModule = import('./turntable.js');
 
-    // the logo: a rounded glass box that rolls up on hover to show the song that's on
-    const brand = $('.brand');
-    deckModule
-        .then(({ createLogoBox }) => {
-            logoBox = createLogoBox($('.logo3d'), { colors: readLogoColors(), reduceMotion, grip: brand });
-            if (current) logoBox.setSong(current);
-            // shown once the lettering is in and drawn, so it appears whole
-            const show = () => requestAnimationFrame(() => requestAnimationFrame(() => $('.logo3d').classList.add('is-3d')));
-            (document.fonts?.ready || Promise.resolve()).then(show, show);
-            const up = () => logoBox.flip(true);
-            const down = () => logoBox.flip(false);
-            brand.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') up(); });
-            brand.addEventListener('pointerleave', (e) => { if (!brand.classList.contains('is-grabbed')) down(); });
-            brand.addEventListener('lostpointercapture', () => { if (!brand.matches(':hover')) down(); });
-        })
-        .catch(() => { $('.logo3d').classList.add('no-3d'); }); // no WebGL: the flat box
+    // the little equalizer at the top left: the music while it plays, the name when it doesn't
+    import('./mini-eq.js')
+        .then(({ createMiniEq }) => { miniEq = createMiniEq($('#miniEq'), { reduceMotion, audio: termAudio }); })
+        .catch(() => {});
 
     deckModule
         .then(({ createTurntable }) => createTurntable(ttHost, { onToggle: toggle, colors: readTurntableColors(), reduceMotion }))
@@ -745,29 +721,14 @@
             reopen.hidden = false;
         }
 
-        // ---- full screen: the terminal is the whole screen, on this page; where a browser can't
-        // do that for anything but video (iPhones), the big window instead ----
-        const isFull = () => document.fullscreenElement === term;
-        function enterFull() {
-            if (term.requestFullscreen && document.fullscreenEnabled) {
-                unzoom(false);
-                term.requestFullscreen({ navigationUI: 'hide' }).catch(() => zoom());
-            } else {
-                zoom();
-            }
-        }
-        const leaveFull = () => { if (isFull()) document.exitFullscreen(); else unzoom(); };
-        fullBtn.addEventListener('click', () => (isFull() ? leaveFull() : enterFull()));
-        document.addEventListener('fullscreenchange', () => {
-            fullBtn.setAttribute('aria-label', isFull() ? 'Leave full screen' : 'Full screen');
-            fullBtn.title = isFull() ? 'Leave full screen' : 'Full screen';
-        });
+        // ---- the expand icon: the big window too (never the browser's full screen) ----
+        fullBtn.addEventListener('click', () => { if (big) unzoom(); else zoom(); });
 
-        // ---- E: the equalizer, full screen; E again (while it's showing) the next kind of it ----
+        // ---- E: the equalizer in the big window; E again (while it's showing) the next kind of it ----
         termEqualizer = () => {
             if (crateBody.classList.contains('is-term-closed')) openTerm();
-            const showing = (isFull() || big) && programs[index]?.viz && engine && !busy;
-            if (!isFull() && !big) enterFull();  // now, while the key press still counts as one
+            const showing = big && programs[index]?.viz && engine && !busy;
+            if (!big) zoom();
             (async () => {
                 if (!engine) { await (booting ||= boot(lastViz)); if (programs[index]?.viz) return; }
                 const vizes = programs.map((p, i) => (p.viz ? i : -1)).filter((i) => i >= 0);
