@@ -25,7 +25,7 @@ function toRgb(h, s, l) {
     return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
 }
 // bright and colourful enough to glow on a black screen
-const glowing = (h, s, l) => toRgb(h, Math.max(0.62, Math.min(1, s * 1.25)), Math.max(0.52, Math.min(0.66, l)));
+const glowing = (h, s, l) => toRgb(h, Math.max(0.62, Math.min(1, s * 1.25)), Math.max(0.5, Math.min(0.62, l)));  // never near white
 
 function fromPixels(data) {
     const BUCKETS = 24;
@@ -74,7 +74,7 @@ function plain(fallback) {
         const [fh, fs] = toHsl(r, g, b);
         if (fs > 0.2) h = fh;
     }
-    return { low: toRgb(h, 0.7, 0.55), mid: toRgb((h + 50) % 360, 0.45, 0.72), high: toRgb(h, 0.15, 0.9), warm: 0 };
+    return { low: toRgb(h, 0.7, 0.55), mid: toRgb((h + 50) % 360, 0.55, 0.64), high: toRgb((h + 160) % 360, 0.6, 0.66), warm: 0 };
 }
 
 export function coverPalette(url, fallback) {

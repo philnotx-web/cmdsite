@@ -1,10 +1,9 @@
-// stole.cc/music: the playlist playing, a big equalizer of it, and a mini player.
+// The music page: the playlist playing, a big visualizer of it, and the homepage's player.
 //
-// The equalizer is the terminal's visualizer (../term/viz.js) on the whole page, on a transparent
-// canvas over the cover (huge, blurred) and glows in the cover's colours. The colours of the bars,
-// the glows, the seek bar and the play button follow each song's cover. It carries on with the song
-// the homepage was playing, where it was (both keep it in localStorage as stole:np), and the volume
-// is the same one too.
+// It stands on its own: nothing on the homepage links here, and it keeps its own song, place and
+// volume. The visualizers are the smooth ones (../term/terrain.js, ring, waves, orb, bars), drawn
+// by the terminal's engine on a transparent canvas over the cover (huge, blurred). Their colours,
+// and the page's glows, follow each song's cover. E (or the pills at the top) goes to the next one.
 
 import { createTerm } from '../term/engine.js';
 import { coverPalette } from '../term/palette.js';
@@ -16,23 +15,49 @@ const store = {
     get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
     set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
-const PLAYLIST = window.STOLE_PLAYLIST?.tracks?.length ? window.STOLE_PLAYLIST : { name: 'stole.cc', url: '', tracks: [] };
+const PLAYLIST = window.STOLE_PLAYLIST?.tracks?.length ? window.STOLE_PLAYLIST : { name: 'music', url: '', tracks: [] };
 const tracks = PLAYLIST.tracks.filter((t) => t.preview || t.file).map((t) => ({ ...t, file: t.file ? `../${t.file}` : undefined }));
 const coverUrl = (t, px) => (t?.art ? t.art.replace(/\/\d+x\d+bb\./, `/${px}x${px}bb.`) : '');
 const fmt = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
 
-const audio = $('#audio');
-const mini = $('#mini'), start = $('#start'), pos = $('#pos'), vol = $('#vol');
-$('#count').textContent = `${PLAYLIST.name} · ${PLAYLIST.tracks.length} songs`;
+const audio = $('#audio'), dock = $('#dock'), start = $('#start'), seek = $('#seek'), vol = $('#vol');
+$('#plName').textContent = PLAYLIST.name;
+$('#count').textContent = `${PLAYLIST.tracks.length} songs`;
 if (PLAYLIST.url) $('#apple').href = PLAYLIST.url; else $('#apple').hidden = true;
 
-// ---- the equalizer ------------------------------------------------------------------------------
+// ---- the visualizers ------------------------------------------------------------------------------
 
+const STYLES = ['terrain', 'ring', 'waves', 'orb', 'bars'];
+let style = STYLES.includes(store.get('stole:music:style')) ? store.get('stole:music:style') : 'terrain';
 const term = createTerm($('#stage'), { reduceMotion, transparent: true, onClick: () => toggle() });
 const termAudio = { analyser: null, audio, playing: false, track: null, palette: null };
 term.setAudio(termAudio);
-term.run('viz', { header: false });
 const sync = (part) => { Object.assign(termAudio, part); term.setAudio(part); };
+const pills = $('#styles');
+for (const s of STYLES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = s;
+    b.dataset.style = s;
+    b.addEventListener('click', () => show(s));
+    pills.appendChild(b);
+}
+const kbd = document.createElement('kbd');
+kbd.textContent = 'E';
+kbd.title = 'E: the next one';
+pills.lastChild.after(kbd);
+let switching = false;
+async function show(s) {
+    if (switching) return;
+    switching = true;
+    style = s;
+    store.set('stole:music:style', s);
+    for (const b of pills.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.style === s));
+    term.stop();
+    await new Promise((done) => setTimeout(done, reduceMotion.matches ? 0 : 160));
+    try { await term.run(s); } finally { switching = false; }
+}
+show(style);
 
 // ---- sound: through Web Audio, for the analyser (and a volume iOS listens to) ------------------
 
@@ -57,7 +82,7 @@ function graph() {
         applyVolume();
     } catch { gain = null; }
 }
-let volume = Math.min(100, Math.max(0, parseInt(store.get('stole:vol') ?? '70', 10) || 0));
+let volume = Math.min(100, Math.max(0, parseInt(store.get('stole:music:vol') ?? '70', 10) || 0));
 vol.value = volume;
 const paint = (input) => input.style.setProperty('--p', `${(input.value - input.min) / (input.max - input.min) * 100}%`);
 paint(vol);
@@ -66,7 +91,7 @@ function applyVolume() {
     if (gain) { audio.volume = 1; gain.gain.setTargetAtTime(v, actx.currentTime, 0.04); } else audio.volume = v;
 }
 applyVolume();
-vol.addEventListener('input', () => { volume = +vol.value; paint(vol); applyVolume(); store.set('stole:vol', String(volume)); });
+vol.addEventListener('input', () => { volume = +vol.value; paint(vol); applyVolume(); store.set('stole:music:vol', String(volume)); });
 
 // ---- the queue: shuffled, with a history to go back through ------------------------------------
 
@@ -87,11 +112,11 @@ function load(t, autoplay, at = 0) {
     current = t;
     wantPlay = autoplay;
     if (!queue.length) queue = shuffle(tracks.filter((x) => x !== t));
-    pos.disabled = true;
+    seek.disabled = true;
     if (location.protocol.startsWith('http')) audio.crossOrigin = 'anonymous';
     audio.src = t.file || t.preview;
     if (at > 1) audio.addEventListener('loadedmetadata', () => { audio.currentTime = Math.min(at, (audio.duration || at + 1) - 1); }, { once: true });
-    show(t);
+    showTrack(t);
     if (autoplay) play();
 }
 function next(autoplay = wantPlay) {
@@ -108,16 +133,16 @@ function prev() {
 // ---- what's on: the player, the page's colours, the backdrop ------------------------------------
 
 let bgFront = $('#bgA'), bgBack = $('#bgB');
-function show(t) {
-    $('#title').textContent = t.title;
-    $('#artist').textContent = t.artist;
-    const text = $('#text');
-    text.classList.remove('fresh'); void text.offsetWidth; text.classList.add('fresh');
+function showTrack(t) {
+    $('#npTitle').textContent = t.title;
+    $('#npArtist').textContent = t.artist;
+    const text = $('#npText');
+    text.classList.remove('is-new'); void text.offsetWidth; text.classList.add('is-new');
     const art = coverUrl(t, 160);
-    if (art) $('#art').src = art; else $('#art').removeAttribute('src');
-    document.title = `${t.title} · music · stole.cc`;
-    // the backdrop: the new cover fades in over the old one
+    if (art) $('#npArt').src = art; else $('#npArt').removeAttribute('src');
+    document.title = `${t.title} · ${t.artist}`;
     if (art) {
+        // the backdrop: the new cover fades in over the old one
         const img = bgBack;
         img.onload = () => { img.classList.add('on'); bgFront.classList.remove('on'); [bgFront, bgBack] = [bgBack, bgFront]; };
         img.src = coverUrl(t, 300);
@@ -136,15 +161,16 @@ function show(t) {
     }
     time();
 }
+let seeking = false;
 function time() {
     const d = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30, c = audio.currentTime || 0;
-    $('#cur').textContent = fmt(c);
-    $('#dur').textContent = fmt(d);
-    if (!seeking) { pos.value = Math.round((c / d) * 1000); paint(pos); }
+    $('#tCur').textContent = fmt(c);
+    $('#tDur').textContent = fmt(d);
+    if (!seeking) { seek.value = Math.round((c / d) * 1000); paint(seek); }
 }
-function playing(p) {
-    mini.classList.toggle('playing', p);
-    $('#play').setAttribute('aria-label', p ? 'Pause' : 'Play');
+function setPlaying(p) {
+    dock.classList.toggle('is-playing', p);
+    $('#playBtn').setAttribute('aria-label', p ? 'Pause' : 'Play');
     if (p) start.classList.add('gone');
     sync({ playing: p });
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = p ? 'playing' : 'paused';
@@ -168,25 +194,25 @@ audio.addEventListener('error', async () => {
     if (++errors > 4) { wantPlay = false; return; }
     next(wantPlay);
 });
-audio.addEventListener('play', () => playing(true));
-audio.addEventListener('playing', () => { errors = 0; playing(true); });
-audio.addEventListener('pause', () => playing(false));
+audio.addEventListener('play', () => setPlaying(true));
+audio.addEventListener('playing', () => { errors = 0; setPlaying(true); });
+audio.addEventListener('pause', () => setPlaying(false));
 audio.addEventListener('ended', () => next(true));
 audio.addEventListener('timeupdate', time);
-audio.addEventListener('loadedmetadata', () => { pos.disabled = false; time(); });
+audio.addEventListener('loadedmetadata', () => { seek.disabled = false; time(); });
 
-let seeking = false;
-pos.addEventListener('input', () => { seeking = true; paint(pos); $('#cur').textContent = fmt((pos.value / 1000) * (audio.duration || 30)); });
-pos.addEventListener('change', () => { seeking = false; if (Number.isFinite(audio.duration)) audio.currentTime = (pos.value / 1000) * audio.duration; });
+seek.addEventListener('input', () => { seeking = true; paint(seek); $('#tCur').textContent = fmt((seek.value / 1000) * (audio.duration || 30)); });
+seek.addEventListener('change', () => { seeking = false; if (Number.isFinite(audio.duration)) audio.currentTime = (seek.value / 1000) * audio.duration; });
 
-$('#play').addEventListener('click', toggle);
-$('#next').addEventListener('click', () => next());
-$('#prev').addEventListener('click', prev);
+$('#playBtn').addEventListener('click', toggle);
+$('#nextBtn').addEventListener('click', () => next());
+$('#prevBtn').addEventListener('click', prev);
 start.addEventListener('click', () => { wantPlay = true; play(); });
 document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'INPUT') return;
     const k = e.key.toLowerCase();
-    if (e.code === 'Space') { e.preventDefault(); toggle(); }
+    if (e.code === 'Space' && e.target.tagName !== 'BUTTON') { e.preventDefault(); toggle(); }
+    else if (k === 'e') show(STYLES[(STYLES.indexOf(style) + 1) % STYLES.length]);
     else if (k === 'n') next();
     else if (k === 'p') prev();
     else if (e.key === 'ArrowRight') audio.currentTime = Math.min((audio.duration || 30) - 0.5, audio.currentTime + 5);
@@ -200,18 +226,14 @@ if ('mediaSession' in navigator) {
     on('previoustrack', prev);
 }
 
-// ---- where it was: carry on from the homepage, and leave word for it --------------------------
+// ---- where it was: on a reload within the hour, the same song at the same place ------------------
 
-const save = () => { if (current) store.set('stole:np', JSON.stringify({ id: current.id, t: audio.currentTime || 0, playing: !audio.paused, at: Date.now() })); };
+const save = () => { if (current) store.set('stole:music:np', JSON.stringify({ id: current.id, t: audio.currentTime || 0, at: Date.now() })); };
 addEventListener('pagehide', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 let saved = 0;
 audio.addEventListener('timeupdate', () => { if (Date.now() - saved > 3000) { saved = Date.now(); save(); } });
-
 let np = null;
-try { np = JSON.parse(store.get('stole:np') || 'null'); } catch { /* not ours */ }
-const was = np && Date.now() - np.at < 30 * 60 * 1000 ? tracks.find((x) => x.id === np.id) : null;
-if (tracks.length) {
-    // it was playing: try to go on playing (a browser may want a click first; the button stays then)
-    load(was || tracks[Math.floor(Math.random() * tracks.length)], !!(was && np.playing), was ? np.t : 0);
-}
+try { np = JSON.parse(store.get('stole:music:np') || 'null'); } catch { /* not ours */ }
+const was = np && Date.now() - np.at < 60 * 60 * 1000 ? tracks.find((x) => x.id === np.id) : null;
+if (tracks.length) load(was || tracks[Math.floor(Math.random() * tracks.length)], false, was ? np.t : 0);

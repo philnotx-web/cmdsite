@@ -678,24 +678,6 @@ button, input { font: inherit; color: inherit; }
 .np-vol svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
 .np-vol input { max-width: 160px; }
 .np-vol { justify-self: start; min-width: min(220px, 100%); }
-/* to the music page, at the end of the volume row */
-.np-music {
-    grid-area: vol;
-    justify-self: end;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 8px;
-    margin-right: -8px;
-    border-radius: 8px;
-    color: var(--ink-3);
-    font-size: 13px;
-    text-decoration: none;
-    transition: color .2s var(--out), background .2s var(--out);
-}
-.np-music svg { width: 15px; height: 15px; fill: currentColor; transition: transform .3s var(--out); }
-.np-music:hover, .np-music:focus-visible { color: var(--ink); background: var(--line); outline: none; }
-.np-music:hover svg { transform: scaleY(1.15); }
 
 input[type="range"] {
     flex: 1;
@@ -1001,6 +983,12 @@ html.is-term-max { overflow: hidden; }
     transition: color .2s var(--out), background .2s var(--out);
 }
 .term-max svg { width: 13px; height: 13px; }
+button.term-max { padding: 0; border: 0; background: transparent; cursor: pointer; }
+/* full screen: the terminal is the whole screen, still on this page */
+.term:fullscreen { width: 100vw; height: 100vh; border-radius: 0; transform: none !important; animation: none; }
+.term:fullscreen::after { border-radius: 0; }
+.term::backdrop { background: #05060a; }
+.term-vcanvas { pointer-events: none; }
 .term-max[hidden] { display: none; }
 .term-max:hover, .term-max:focus-visible { color: var(--t-ink); background: rgba(255, 255, 255, .08); outline: none; }
 
