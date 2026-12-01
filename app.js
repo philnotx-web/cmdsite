@@ -673,6 +673,7 @@
             }
             if (on) { buildNav(); markNav(); sidePlayer.start(); } else sidePlayer.stop();
         };
+        let settle = 0;
         function zoom() {
             if (big) return;
             const from = term.getBoundingClientRect();
@@ -686,11 +687,20 @@
             backdrop.hidden = false;
             requestAnimationFrame(() => backdrop.classList.add('on'));
             flipFrom(term, from);
+            // once it's there, the page behind goes dark and then stops being drawn
+            clearTimeout(settle);
+            settle = setTimeout(() => {
+                if (!big) return;
+                root.classList.add('is-term-settled');
+                settle = setTimeout(() => { if (big) root.classList.add('is-term-hidden'); }, 560);
+            }, 420);
         }
         function unzoom(animate = true) {
             if (!big) return false;
             const from = term.getBoundingClientRect();
             big = false;
+            clearTimeout(settle);
+            root.classList.remove('is-term-hidden', 'is-term-settled');
             term.classList.remove('is-max');
             root.classList.remove('is-term-max');
             for (const k of ['left', 'top', 'width', 'height']) term.style[k] = '';

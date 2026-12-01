@@ -27,19 +27,28 @@ function toRgb(h, s, l) {
     return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
 }
 // bright and colourful enough to glow on a black screen
-const glowing = (h, s, l) => toRgb(h, Math.max(0.62, Math.min(1, s * 1.25)), Math.max(0.5, Math.min(0.62, l)));  // never near white
+// bright enough to show on a black screen, but only as colourful as the cover itself: a muted
+// colour stays muted, a grey stays grey (no saturation is made up)
+const glowing = (h, s, l) => toRgb(h, s >= 0.35 ? Math.min(1, s * 1.2) : s * 1.1, Math.max(0.45, Math.min(0.66, l)));
+// a neutral tone of the cover (its greys, whites, blacks), lifted so it shows on black
+const neutral = (r, g, b) => { const [h, s, l] = toHsl(r, g, b); return toRgb(h, Math.min(0.25, s), Math.max(0.5, Math.min(0.82, l))); };
 
 function fromPixels(data) {
     const BUCKETS = 24;
     const weight = new Float32Array(BUCKETS), count = new Float32Array(BUCKETS), sum = Array.from({ length: BUCKETS }, () => [0, 0, 0, 0]);
     let colourful = 0, n = 0, warm = 0;
+    const greys = [0, 0, 0, 0];  // the cover's neutral pixels, added up (r, g, b, how many)
+    const lums = [];
     for (let i = 0; i < data.length; i += 4) {
         if (data[i + 3] < 128) continue;
         const [h, s, l] = toHsl(data[i], data[i + 1], data[i + 2]);
         n++;
-        if (l < 0.08 || l > 0.95) continue;
-        const v = s * (1 - Math.abs(l - 0.5) * 1.4);  // colourful, and neither nearly black nor white
-        if (v < 0.12) continue;
+        lums.push([l, data[i], data[i + 1], data[i + 2]]);
+        const v = l < 0.08 || l > 0.95 ? 0 : s * (1 - Math.abs(l - 0.5) * 1.4);  // colourful, and neither nearly black nor white
+        if (v < 0.12) {
+            if (l > 0.12) { greys[0] += data[i]; greys[1] += data[i + 1]; greys[2] += data[i + 2]; greys[3]++; }
+            continue;
+        }
         colourful++;
         const b = Math.floor(h / (360 / BUCKETS)) % BUCKETS;
         weight[b] += v * v;
@@ -48,7 +57,10 @@ function fromPixels(data) {
         acc[0] += h * v; acc[1] += s * v; acc[2] += l * v; acc[3] += v;
         warm += h < 60 || h > 300 ? 1 : 0;
     }
-    // the strongest hues, at least 45 degrees apart
+    if (!n) return null;
+    // a cover with hardly any colour: its own tones, dark to light, nothing added
+    if (colourful < n * 0.04) return tones(lums);
+    // the strongest hues, at least 45 degrees apart, each with how much of the cover it is
     const order = [...weight.keys()].sort((a, b) => weight[b] - weight[a]);
     const picked = [];
     for (const b of order) {
@@ -56,36 +68,53 @@ function fromPixels(data) {
         const [hh, ss, ll, w] = sum[b];
         const h = hh / w;
         if (picked.some((p) => Math.min(Math.abs(p[0] - h), 360 - Math.abs(p[0] - h)) < 45)) continue;
-        // how much of the cover is this colour: its bucket and the two next to it
         const share = count[b] + count[(b + 1) % BUCKETS] + count[(b + BUCKETS - 1) % BUCKETS];
-        picked.push([h, ss / w, ll / w, share]);
+        picked.push({ rgb: glowing(h, ss / w, ll / w), share });
     }
-    if (colourful < n * 0.04 || !picked.length) return null;  // black and white
-    // fill up with neighbours of the main hue if there were fewer than three
+    // the neutral part of the cover counts too: a mostly white cover with a blue sticker is mostly
+    // a pale tone, with a little blue, not all blue
+    const greyShare = greys[3];
+    if (greyShare > n * 0.2) {
+        const tone = { rgb: neutral(greys[0] / greyShare, greys[1] / greyShare, greys[2] / greyShare), share: greyShare };
+        if (picked.length === 3) picked.pop();
+        picked.push(tone);
+    }
+    // fewer than three: the main colour again, darker and lighter (never a hue that isn't there)
     while (picked.length < 3) {
-        const [h, s, l, share] = picked[0];
-        picked.push([(h + (picked.length === 1 ? 25 : -25) + 360) % 360, s, l, share * 0.12]);
+        const [h, s, l] = toHsl(...picked[0].rgb);
+        picked.push({ rgb: toRgb(h, s, picked.length === 1 ? Math.max(0.38, l * 0.7) : Math.min(0.8, l * 1.25)), share: picked[0].share * 0.15 });
     }
-    // their real shares, each at least a sliver so it still shows
-    const total = picked.reduce((t, p) => t + p[3], 0) || 1;
-    let w = picked.map((p) => Math.max(0.04, p[3] / total));
+    // the most there comes first; each with its real share, at least a sliver so it still shows
+    picked.sort((x, y) => y.share - x.share);
+    const total = picked.reduce((t, p) => t + p.share, 0) || 1;
+    let w = picked.map((p) => Math.max(0.04, p.share / total));
     const wt = w.reduce((t, x) => t + x, 0);
     w = w.map((x) => x / wt);
-    const [a, b, c] = picked;
-    return { low: glowing(a[0], a[1], a[2]), mid: glowing(b[0], b[1], b[2]), high: glowing(c[0], c[1], c[2]), w, warm: warm / Math.max(1, colourful) };
+    return { low: picked[0].rgb, mid: picked[1].rgb, high: picked[2].rgb, w, warm: warm / Math.max(1, colourful) };
 }
-
-// for covers with no colour to speak of: cool and pale, leaning to the track's own accent if it has one
+// the tones of a cover without colour: its mid shades, its lights and its darks, each lifted to
+// show on black, with the faint tint they have
+function tones(lums) {
+    lums.sort((x, y) => x[0] - y[0]);
+    const avg = (from, to) => {
+        const part = lums.slice(Math.floor(lums.length * from), Math.max(Math.floor(lums.length * from) + 1, Math.floor(lums.length * to)));
+        const c = [0, 0, 0];
+        for (const p of part) { c[0] += p[1]; c[1] += p[2]; c[2] += p[3]; }
+        return c.map((x) => x / part.length);
+    };
+    const lift = (c, l) => { const [h, s] = toHsl(...c); return toRgb(h, Math.min(0.22, s * 1.2), l); };
+    return { low: lift(avg(0.3, 0.65), 0.5), mid: lift(avg(0.65, 0.9), 0.68), high: lift(avg(0.9, 1), 0.86), w: [0.55, 0.3, 0.15], warm: 0 };
+}
 function plain(fallback) {
-    let h = 200;
+    // no picture to read: a quiet grey, tinted by the track's own accent if it has one
+    let h = 220, s = 0.08;
     if (fallback && /^#[0-9a-f]{6}$/i.test(fallback)) {
         const [r, g, b] = [1, 3, 5].map((i) => parseInt(fallback.slice(i, i + 2), 16));
         const [fh, fs] = toHsl(r, g, b);
-        if (fs > 0.2) h = fh;
+        if (fs > 0.2) { h = fh; s = Math.min(0.6, fs); }
     }
-    return { low: toRgb(h, 0.7, 0.55), mid: toRgb((h + 50) % 360, 0.55, 0.64), high: toRgb((h + 160) % 360, 0.6, 0.66), w: [0.6, 0.3, 0.1], warm: 0 };
+    return { low: toRgb(h, s, 0.5), mid: toRgb(h, s * 0.8, 0.66), high: toRgb(h, s * 0.5, 0.84), w: [0.55, 0.3, 0.15], warm: 0 };
 }
-
 export function coverPalette(url, fallback) {
     if (!url) return Promise.resolve(plain(fallback));
     const key = `${url}|${fallback || ''}`;
