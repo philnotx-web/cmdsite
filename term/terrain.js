@@ -11,17 +11,23 @@
 // ones a few lines break loose from the top and fly outwards, fading as they go. Some kicks raise
 // a second, smaller peak somewhere else on the plain, which lives a few seconds and sinks again.
 //
+// The plain is a timeline: what sounded a moment ago is further out. A hit or a drop sends a ring
+// out from the middle that stays to be seen for a few seconds, fading as it goes.
+//
 // Colour: the low ground is dark, a dim shade of the cover's main colour, so the eye goes where
 // something is happening; the higher a line, the brighter and further along the cover's palette
 // it is. How far along depends on the song: in its loud parts the peaks reach the palette's far
-// end, in its quiet ones they stay nearer its first colour, and a brighter, airier sound shifts the
-// whole landscape a little further along.
+// end, in its quiet ones they stay nearer its first colour. When the sound changes character the
+// colours move (see audio.js), and every ring of the plain keeps the colour of its own moment: a
+// drop shows as a new colour in the middle, spreading out over the old one.
 
 import { reader, rgba } from './audio.js';
 
 export function create() {
     const a = reader();
-    const NX = 56, NZ = 44, BANDS = 48, HIST = 90, RATE = 45;  // grid, bands, history rows, rows a second
+    const NX = 56, NZ = 44, BANDS = 48, HIST = 130, RATE = 45;  // grid, bands, history rows, rows a second
+    const PER = 22, SPEED = RATE / PER;  // history rows per unit out from the middle; so, units a second
+    const rowShift = new Float32Array(HIST), rowHue = new Float32Array(HIST);  // the colours of each moment
     const hist = Array.from({ length: HIST }, () => new Float32Array(BANDS));
     let head = 0, acc = 0;
     const bands = new Float32Array(BANDS);
@@ -29,13 +35,16 @@ export function create() {
     const spike = new Float32Array(n);
     for (let i = 0; i < n; i++) { const r = Math.sin(i * 12.9898 + 4.1) * 43758.5453; spike[i] = 0.5 + 1.0 * (r - Math.floor(r)); }
     const sx = new Float32Array(n), sy = new Float32Array(n), hz = new Float32Array(n), dz = new Float32Array(n);
+    const age = new Uint8Array(n);  // which moment each point shows: its batch of colour
     const wx = new Float32Array(n), wz = new Float32Array(n);   // where each point is on the plain (turned)
     const kick = new Float32Array(n), kickV = new Float32Array(n);  // points flung up on a beat
     const X0 = -2.6, X1 = 2.6, Z0 = 0.3, Z1 = 6.4;
-    const HB = 10, DB = 4;  // colour batches: by height and by distance
+    const HB = 10, DB = 4, AB = 4;  // colour batches: by height, by distance, by moment
+    const AGES = [0.4, 0.95, 1.7];  // seconds: where one moment's batch ends and the next begins
     const shards = [];       // lines broken loose
     const echoes = [];       // smaller peaks rising elsewhere on the plain for a while
-    let energy = 0, air = 0, lastBeat = 0, swellAt = -99, echoAt = 0;
+    const rings = [];        // hits and drops, travelling out
+    let energy = 0, lastBeat = 0, swellAt = -99, echoAt = 0;
 
     return {
         vector: true,
@@ -44,12 +53,11 @@ export function create() {
             a.bands(bands, 30, 8);
             const dt = g.reduce ? 0 : Math.min(0.05, g.dt);
             acc += g.reduce ? 1 / RATE : dt;
-            while (acc >= 1 / RATE) { acc -= 1 / RATE; head = (head + 1) % HIST; hist[head].set(bands); }
+            while (acc >= 1 / RATE) { acc -= 1 / RATE; head = (head + 1) % HIST; hist[head].set(bands); rowShift[head] = a.shift; rowHue[head] = a.hue; }
             const t = g.now;
 
             // the song's part, slowly: how loud it is over the last few seconds, and how bright
             energy += (a.loud - energy) * (1 - Math.exp(-dt / 3));
-            air += ((a.high - a.bass * 0.6) - air) * (1 - Math.exp(-dt / 4));
 
             // the middle wanders; a swell rolls across every so often
             const CX = 0.6 * Math.sin(t * 0.071), CZ = 2.85 + 0.35 * Math.sin(t * 0.047 + 1);
@@ -58,6 +66,12 @@ export function create() {
 
             // a kick: some points round the peak flung up
             const beat = a.beat > 0.92 && t - lastBeat > 0.2;
+            // a ring for a hit, or a stronger one for a drop into another sound
+            if (!g.reduce && ((beat && a.bass > 0.3) || (a.turn > 0.97 && (!rings.length || t - rings[rings.length - 1].born > 0.15)))) {
+                rings.push({ born: t, s: a.turn > 0.97 ? 0.85 : 0.35 + a.bass * 0.5 });
+                if (rings.length > 8) rings.shift();
+            }
+            while (rings.length && t - rings[0].born > 3.2) rings.shift();
             if (beat && !g.reduce) {
                 lastBeat = t;
                 const count = 6 + Math.floor(a.bass * 14);
@@ -100,13 +114,21 @@ export function create() {
                     const x = X0 + ((X1 - X0) * ix) / (NX - 1), z = Z0 + ((Z1 - Z0) * iz) / (NZ - 1);
                     const dx = x - CX, dzc = z - CZ, d = Math.hypot(dx, dzc);
                     // older sound further out; the direction round the middle picks the band
-                    const row = hist[(head - Math.min(HIST - 1, Math.floor(d * 16)) + HIST) % HIST];
+                    const back = Math.min(HIST - 1, Math.floor(d * PER));
+                    const row = hist[(head - back + HIST) % HIST];
+                    const sec = back / RATE;
+                    age[i] = sec < AGES[0] ? 0 : sec < AGES[1] ? 1 : sec < AGES[2] ? 2 : 3;
                     const ang = Math.abs(Math.atan2(dzc, dx)) / Math.PI;
                     const bin = Math.min(BANDS - 1, Math.floor(ang * BANDS * 0.62 + d * 4.5));
-                    let y = row[bin] * 0.62 * Math.exp(-d * 0.62) * spike[i];
+                    let y = row[bin] * 0.62 * Math.exp(-d * 0.52) * spike[i];
                     y += a.bass * 0.75 * Math.exp(-((d / 0.45) ** 2)) * spike[i];  // the kick, right in the middle
                     // the highs make the far ground shiver
                     y += a.high * 0.06 * Math.sin(i * 1.7 + t * 23) * Math.min(1, d / 2.2) * spike[i];
+                    // the rings of the hits, still there a few seconds on, fading
+                    for (const r of rings) {
+                        const ra = t - r.born, off = d - ra * SPEED;
+                        if (off > -0.6 && off < 0.6) y += r.s * 0.34 * Math.exp(-ra / 1.4) * Math.exp(-(off * off) / 0.05) * (0.55 + 0.45 * spike[i]);
+                    }
                     // the smaller peaks elsewhere, each moving with its own band
                     for (const q of echoes) {
                         const ex = x - q.x, ez = z - q.z, e2 = (ex * ex + ez * ez) / (q.size * q.size);
@@ -144,16 +166,18 @@ export function create() {
 
             // where the song is now: how far along the palette the peaks may go
             const reach = Math.min(1, 0.55 + energy * 0.7);
-            const shift = Math.max(-0.08, Math.min(0.15, air * 0.6));
-            const tint = (k) => a.colour(Math.max(0, Math.min(1, 0.04 + shift + k * (reach - 0.04))));
+            const place = (k) => 0.04 + k * (reach - 0.04);
+            const tint = (k) => a.colour(place(k));
+            // each moment's colours, as they were then (the middle of its stretch of the history)
+            const then = [0.15, 0.65, 1.3, 2.3].map((sec) => { const r = (head - Math.round(sec * RATE) + HIST) % HIST; return [rowShift[r], rowHue[r]]; });
 
-            // the lines, in batches by height and by distance
-            const paths = Array.from({ length: HB * DB }, () => new Path2D());
+            // the lines, in batches by height, by distance and by moment
+            const paths = Array.from({ length: HB * DB * AB }, () => new Path2D());
             const seg = (i, j) => {
                 const hh = (hz[i] + hz[j]) * 0.5, dd = (dz[i] + dz[j]) * 0.5;
                 const hb = Math.min(HB - 1, Math.max(0, Math.floor(hh * 2.4 * HB)));
                 const db = Math.min(DB - 1, Math.max(0, Math.floor(((dd - 0.6) / 6.2) * DB)));
-                const p = paths[hb * DB + db];
+                const p = paths[(hb * DB + db) * AB + Math.min(age[i], age[j])];
                 p.moveTo(sx[i], sy[i]);
                 p.lineTo(sx[j], sy[j]);
             };
@@ -169,15 +193,17 @@ export function create() {
             for (let hb = 0; hb < HB; hb++) {
                 const k = hb / (HB - 1);
                 // low ground: a dim, greyed shade of the main colour; the higher, the brighter and truer
-                const c = tint(k);
-                const lum = 0.26 + 0.8 * k ** 1.1;
-                const grey = (c[0] + c[1] + c[2]) / 3, sat = 0.55 + 0.45 * k;
-                const col = [(grey + (c[0] - grey) * sat) * lum, (grey + (c[1] - grey) * sat) * lum, (grey + (c[2] - grey) * sat) * lum];
-                for (let db = 0; db < DB; db++) {
-                    const fade = (1 - db / DB) ** 1.3;
-                    ctx.strokeStyle = rgba(col, (0.5 + 0.5 * k) * (0.3 + 0.7 * fade));
-                    ctx.lineWidth = 0.7 + k * 1.0 + (DB - db) * 0.12;
-                    ctx.stroke(paths[hb * DB + db]);
+                const lum = 0.26 + 0.8 * k ** 1.1, sat = 0.55 + 0.45 * k;
+                for (let ab = 0; ab < AB; ab++) {
+                    const c = a.colourAt(place(k), then[ab][0], then[ab][1]);
+                    const grey = (c[0] + c[1] + c[2]) / 3;
+                    const col = [(grey + (c[0] - grey) * sat) * lum, (grey + (c[1] - grey) * sat) * lum, (grey + (c[2] - grey) * sat) * lum];
+                    for (let db = 0; db < DB; db++) {
+                        const fade = (1 - db / DB) ** 1.3;
+                        ctx.strokeStyle = rgba(col, (0.5 + 0.5 * k) * (0.3 + 0.7 * fade));
+                        ctx.lineWidth = 0.7 + k * 1.0 + (DB - db) * 0.12;
+                        ctx.stroke(paths[(hb * DB + db) * AB + ab]);
+                    }
                 }
             }
 
