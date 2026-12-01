@@ -818,6 +818,22 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.2); }
 }
 .term-backdrop.on { opacity: 1; }
 .term-backdrop[hidden] { display: none; }
+/* once the window is open, the dimmed page fades to a solid dark, and then isn't drawn at all:
+   nothing of it can flash through for a frame when the browser is busy (a blur over a whole page
+   is one of the first things it drops) */
+.term-backdrop::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(120% 90% at 50% 40%, #0d0e13, #060709);
+    opacity: 0;
+    transition: opacity .5s var(--out);
+}
+html.is-term-settled .term-backdrop::after { opacity: 1; }
+html.is-term-hidden .term-backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+html.is-term-hidden body { visibility: hidden; }
+html.is-term-hidden .term-slot, html.is-term-hidden .term-backdrop, html.is-term-hidden .term-nav,
+html.is-term-hidden .side-player, html.is-term-hidden .toast { visibility: visible; }
 html.is-term-max { overflow: hidden; }
 /* closing: it slides out to the right */
 .term.is-away { transform: translateX(calc(100% + 64px)) !important; opacity: 0; transition: transform .5s var(--in-out), opacity .45s var(--in-out); }
