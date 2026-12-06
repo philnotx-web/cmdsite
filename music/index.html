@@ -3,179 +3,217 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>music</title>
+    <title>music · stole.cc</title>
     <meta name="description" content="The playlist, playing, with big visualizers.">
-    <meta name="theme-color" content="#0d0e10">
+    <meta name="theme-color" content="#08090c">
     <link rel="icon" href="../icon.svg" type="image/svg+xml">
     <link rel="icon" href="../icon-32.png" sizes="32x32" type="image/png">
     <link rel="apple-touch-icon" href="../apple-touch-icon.png">
     <link rel="preload" href="../fonts/inter-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
-    <!-- the player looks just like the one on the homepage: the same styles -->
     <link rel="stylesheet" href="../style.css">
     <link rel="modulepreload" href="../term/engine.js">
     <link rel="modulepreload" href="../term/audio.js">
     <link rel="modulepreload" href="../term/terrain.js">
     <style>
-        /* only what this page needs on top of the homepage's styles */
+        /* the playlist as a listening room: the visualizer is the page, the song sits at its foot,
+           the list of songs slides in from the side */
         html, body { height: 100%; }
-        body { overflow: hidden; background: #0b0c0f; }
-        :root { --c1: #7c4dff; --c2: #b05cff; --c3: #40e0ff; }
+        body { overflow: hidden; background: #08090c; }
+        :root { --c1: #7c4dff; --c2: #b05cff; --c3: #40e0ff; --glass: rgba(255, 255, 255, .06); --glass-line: rgba(255, 255, 255, .1); }
+        body.idle { cursor: none; }
 
-        /* behind everything: the cover, huge and blurred, and glows in its colours */
         .ambient { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-        .ambient img {
-            position: absolute;
-            inset: -20%;
-            width: 140%;
-            height: 140%;
-            object-fit: cover;
-            filter: blur(90px) saturate(1.5);
-            opacity: 0;
-            transition: opacity 1.2s var(--out);
-        }
-        .ambient img.on { opacity: .26; }
+        .ambient img { position: absolute; inset: -20%; width: 140%; height: 140%; object-fit: cover; filter: blur(100px) saturate(1.6); opacity: 0; transition: opacity 1.6s var(--out); }
+        .ambient img.on { opacity: .22; }
         .ambient::after {
             content: '';
             position: absolute;
             inset: 0;
             background:
-                radial-gradient(60% 50% at 20% 90%, color-mix(in srgb, var(--c1) 16%, transparent), transparent 70%),
-                radial-gradient(50% 45% at 85% 15%, color-mix(in srgb, var(--c3) 12%, transparent), transparent 70%),
-                linear-gradient(to bottom, rgba(11, 12, 15, .45), rgba(11, 12, 15, .8));
+                radial-gradient(55% 45% at 15% 95%, color-mix(in srgb, var(--c1) 14%, transparent), transparent 70%),
+                radial-gradient(50% 45% at 88% 10%, color-mix(in srgb, var(--c3) 10%, transparent), transparent 70%),
+                linear-gradient(to bottom, rgba(8, 9, 12, .35), rgba(8, 9, 12, .7));
         }
-
-        .top {
-            position: fixed;
-            inset: 0 0 auto;
-            z-index: 3;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 16px;
-            padding: max(18px, env(safe-area-inset-top)) 24px 0;
-        }
-        .pl-name { font-size: 15px; letter-spacing: -.02em; }
-        .pl-name b { font-weight: 650; }
-        .pl-name span { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--ink-3); letter-spacing: 0; }
-        .pl-name a { color: var(--ink-3); text-decoration: none; font-weight: 400; font-size: 13px; margin-left: 12px; transition: color .2s var(--out); }
-        .pl-name a:hover { color: var(--ink); }
-
-        /* which visualizer: a row of pills; E goes to the next one too */
-        .styles { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(255, 255, 255, .05); box-shadow: inset 0 0 0 1px var(--line); }
-        .styles button {
-            height: 28px;
-            padding: 0 12px;
-            border: 0;
-            border-radius: 999px;
-            background: transparent;
-            color: var(--ink-3);
-            font-size: 13px;
-            cursor: pointer;
-            transition: color .2s var(--out), background .25s var(--out);
-        }
-        .styles button:hover { color: var(--ink); }
-        .styles button[aria-pressed="true"] { color: var(--ink); background: rgba(255, 255, 255, .1); }
-        .styles kbd { margin-left: 6px; padding: 1px 5px; border-radius: 5px; font: 500 11px/1.4 ui-monospace, Menlo, monospace; color: var(--ink-3); box-shadow: inset 0 0 0 1px var(--line); }
-
-        /* the visualizer: the page, above the player */
-        .stage { position: fixed; inset: 64px 0 200px; z-index: 1; cursor: pointer; }
-        .stage .term-canvas { position: absolute; inset: 0; display: block; touch-action: pan-y; animation: fade-in 1s var(--out) both; transition: opacity .3s var(--out); }
+        .stage { position: fixed; inset: 0; z-index: 1; }
+        .stage .term-canvas { position: absolute; inset: 0; display: block; animation: fade-in 1.2s var(--out) both; transition: opacity .3s var(--out); }
         .stage .term-canvas.is-off { opacity: 0; transition-duration: .15s; }
         @keyframes fade-in { from { opacity: 0; } }
+        .scrim { position: fixed; inset: auto 0 0; height: 42vh; z-index: 2; pointer-events: none; background: linear-gradient(to top, rgba(8, 9, 12, .85), rgba(8, 9, 12, .35) 55%, transparent); }
 
-        /* the player, the homepage's own, at the foot of the page */
-        .dock {
-            position: fixed;
-            left: 50%;
-            bottom: max(20px, env(safe-area-inset-bottom));
-            z-index: 3;
-            width: min(560px, calc(100% - 24px));
-            transform: translateX(-50%);
-            animation: dock-in .7s var(--out) .1s both;
-        }
-        @keyframes dock-in { from { opacity: 0; transform: translate(-50%, 16px); } }
+        /* ---- the top ---- */
+        .bar { position: fixed; inset: 0 0 auto; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: max(20px, env(safe-area-inset-top)) clamp(20px, 3vw, 44px) 0; transition: opacity .6s var(--out), transform .6s var(--out); }
+        .mark { font-size: 15px; font-weight: 650; letter-spacing: -.02em; color: var(--ink); text-decoration: none; }
+        .mark span { margin-left: 6px; font-weight: 400; color: var(--ink-3); }
+        .bar-end { display: flex; align-items: center; gap: 10px; }
+        .pill-row { display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+        .pill-row button { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--ink-3); font-size: 13px; cursor: pointer; transition: color .2s var(--out), background .25s var(--out); }
+        .pill-row button:hover { color: var(--ink); }
+        .pill-row button[aria-pressed="true"] { color: var(--ink); background: rgba(255, 255, 255, .11); }
+        .chip { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); color: var(--ink-2); font-size: 13px; white-space: nowrap; cursor: pointer; transition: color .2s var(--out), background .2s var(--out); }
+        .chip:hover, .chip[aria-expanded="true"] { color: var(--ink); background: rgba(255, 255, 255, .12); }
+        .chip svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+        .round { width: 36px; padding: 0; justify-content: center; }
 
-        /* until it plays: a round play button in the middle */
-        .start {
-            position: fixed;
-            left: 50%;
-            top: 42%;
-            z-index: 2;
-            display: grid;
-            place-items: center;
-            width: 84px;
-            height: 84px;
-            margin: -42px 0 0 -42px;
-            border: 0;
-            border-radius: 50%;
-            background: var(--ink);
-            color: var(--bg);
-            box-shadow: 0 0 0 10px rgba(255, 255, 255, .06), 0 20px 60px -10px rgba(0, 0, 0, .6);
-            cursor: pointer;
-            transition: transform .35s var(--out), opacity .35s var(--out);
-        }
-        .start svg { width: 32px; height: 32px; margin-left: 4px; fill: currentColor; }
-        .start:hover { transform: scale(1.06); }
-        .start:active { transform: scale(.95); }
-        .start.gone { opacity: 0; transform: scale(.7); pointer-events: none; }
+        /* ---- the song ---- */
+        .now { position: fixed; left: clamp(20px, 3vw, 44px); bottom: max(clamp(22px, 4vh, 48px), env(safe-area-inset-bottom)); z-index: 3; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: clamp(16px, 2vw, 28px); width: min(860px, calc(100% - 420px)); }
+        .cover { position: relative; width: clamp(96px, 11vw, 168px); aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: rgba(255, 255, 255, .05); box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .7), inset 0 0 0 1px rgba(255, 255, 255, .08); }
+        .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .8s var(--out); }
+        .cover img.on { opacity: 1; }
+        .song { min-width: 0; padding-bottom: 2px; }
+        .song-state { font-size: 12px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 8px; }
+        .song-title { font-size: clamp(28px, 3.6vw, 56px); font-weight: 650; line-height: 1.04; letter-spacing: -.035em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .song-sub { margin-top: 8px; font-size: clamp(15px, 1.3vw, 20px); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .song-sub b { font-weight: 500; color: var(--ink); }
+        .prog { display: flex; align-items: center; gap: 12px; margin-top: 16px; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+        .prog input { flex: 1; }
+        .song.out { animation: song-out .35s var(--in-out) both; }
+        .song.in { animation: song-in .6s var(--out) both; }
+        @keyframes song-out { to { opacity: 0; transform: translateY(-10px); filter: blur(4px); } }
+        @keyframes song-in { from { opacity: 0; transform: translateY(14px); filter: blur(6px); } }
 
-        @media (max-width: 560px) {
-            .top { flex-direction: column; align-items: flex-start; gap: 10px; padding-inline: 16px; }
-            .styles { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
-            .styles kbd { display: none; }
-            .stage { inset: 104px 0 250px; }
+        /* ---- the buttons ---- */
+        .ctrls { position: fixed; right: clamp(20px, 3vw, 44px); bottom: max(clamp(26px, 4.4vh, 52px), env(safe-area-inset-bottom)); z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 14px; transition: opacity .6s var(--out), transform .6s var(--out); }
+        .ctrl-row { display: flex; align-items: center; gap: 10px; }
+        .cbtn { display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); color: var(--ink); cursor: pointer; transition: transform .16s var(--out), background .2s var(--out); }
+        .cbtn svg { width: 22px; height: 22px; fill: currentColor; grid-area: 1 / 1; transition: opacity .16s var(--out), transform .24s var(--out); }
+        .cbtn:hover { background: rgba(255, 255, 255, .12); }
+        .cbtn:active { transform: scale(.92); }
+        .cbtn.main { width: 64px; height: 64px; background: var(--ink); color: #0b0c10; box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .6); }
+        .cbtn.main:hover { background: #fff; transform: scale(1.05); }
+        .cbtn.main svg { width: 26px; height: 26px; }
+        .cbtn .i-pause { opacity: 0; transform: rotate(-90deg) scale(.6); }
+        .is-playing .cbtn .i-pause { opacity: 1; transform: none; }
+        .is-playing .cbtn .i-play { opacity: 0; transform: rotate(90deg) scale(.6); }
+        .vol { display: flex; align-items: center; gap: 8px; width: 176px; color: var(--ink-3); }
+        .vol svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
+
+        body.idle .bar { opacity: 0; transform: translateY(-8px); pointer-events: none; }
+        body.idle .ctrls { opacity: 0; transform: translateY(8px); pointer-events: none; }
+
+        /* ---- before the first play ---- */
+        .start { position: fixed; inset: 0; z-index: 3; display: grid; place-items: center; pointer-events: none; transition: opacity .6s var(--out); }
+        .start.gone { opacity: 0; }
+        .start-inner { display: grid; justify-items: center; gap: 16px; pointer-events: auto; }
+        .start button { display: grid; place-items: center; width: 92px; height: 92px; border: 0; border-radius: 50%; background: var(--ink); color: #0b0c10; box-shadow: 0 0 0 12px rgba(255, 255, 255, .06), 0 20px 60px -10px rgba(0, 0, 0, .6); cursor: pointer; transition: transform .35s var(--out); }
+        .start button:hover { transform: scale(1.06); }
+        .start svg { width: 34px; height: 34px; margin-left: 4px; fill: currentColor; }
+        .start p { font-size: 13px; color: var(--ink-3); }
+        .start.gone .start-inner { pointer-events: none; }
+
+        /* ---- the songs, from the side ---- */
+        .drawer { position: fixed; top: 12px; right: 12px; bottom: 12px; z-index: 6; display: flex; flex-direction: column; width: min(400px, calc(100% - 24px)); border-radius: 22px; background: rgba(16, 17, 22, .82); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), 0 40px 100px -30px rgba(0, 0, 0, .8); -webkit-backdrop-filter: blur(30px) saturate(1.4); backdrop-filter: blur(30px) saturate(1.4); transform: translateX(calc(100% + 24px)); transition: transform .45s var(--out); }
+        .drawer.open { transform: none; }
+        .dr-head { padding: 20px 20px 12px; }
+        .dr-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+        .dr-top h2 { font-size: 18px; font-weight: 650; letter-spacing: -.02em; }
+        .dr-top h2 b { font-weight: inherit; }
+        .dr-top h2 span { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
+        .dr-top a { font-size: 12.5px; color: var(--ink-3); text-decoration: none; }
+        .dr-top a:hover { color: var(--ink); }
+        .dr-search { display: flex; align-items: center; gap: 8px; height: 38px; margin-top: 14px; padding: 0 14px; border-radius: 999px; background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); color: var(--ink-3); }
+        .dr-search:focus-within { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .3); }
+        .dr-search svg { width: 15px; height: 15px; flex: none; }
+        .dr-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); font-size: 14px; outline: none; }
+        .dr-list { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 4px 10px 14px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .15) transparent; }
+        .dr-list li[hidden] { display: none; }
+        .row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; padding: 7px 10px; border: 0; border-radius: 12px; background: transparent; color: inherit; text-align: left; cursor: pointer; transition: background .15s var(--out); }
+        .row:hover { background: rgba(255, 255, 255, .06); }
+        .row img { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; background: rgba(255, 255, 255, .05); }
+        .row b { display: block; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .row span { display: block; font-size: 13px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .row .t { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+        .row.is-current { background: rgba(255, 255, 255, .09); }
+        .row.is-current b { color: #fff; }
+        .eq { display: none; align-items: flex-end; gap: 2px; height: 12px; }
+        .eq i { width: 3px; height: 100%; border-radius: 2px; background: var(--c3); transform-origin: bottom; animation: eq .9s ease-in-out infinite; }
+        .eq i:nth-child(2) { animation-delay: -.3s; animation-duration: .7s; }
+        .eq i:nth-child(3) { animation-delay: -.55s; animation-duration: 1.1s; }
+        @keyframes eq { 0%, 100% { transform: scaleY(.25); } 50% { transform: scaleY(1); } }
+        body.is-playing-page .row.is-current .eq { display: inline-flex; }
+        body.is-playing-page .row.is-current .t { display: none; }
+        .dr-empty { padding: 20px; color: var(--ink-3); font-size: 14px; }
+        .dr-empty[hidden] { display: none; }
+
+        @media (max-width: 860px) {
+            .pill-row { display: none; }
+            .now { width: calc(100% - 40px); bottom: 150px; align-items: center; gap: 16px; }
+            .cover { width: 76px; border-radius: 10px; }
+            .song-title { font-size: 26px; }
+            .song-state { margin-bottom: 4px; }
+            .song-sub { margin-top: 4px; font-size: 15px; }
+            .ctrls { left: 50%; right: auto; translate: -50% 0; bottom: max(24px, env(safe-area-inset-bottom)); }
+            .ctrls .vol { display: none; }
+            .drawer { top: auto; right: 8px; left: 8px; bottom: 8px; width: auto; height: 72vh; transform: translateY(calc(100% + 16px)); }
         }
+        @media (prefers-reduced-motion: reduce) { .song.out, .song.in { animation: none; } }
     </style>
 </head>
 <body>
     <div class="ambient" aria-hidden="true"><img id="bgA" alt=""><img id="bgB" alt=""></div>
+    <div class="stage" id="stage" role="img" aria-label="A visualizer of the song that's playing"></div>
+    <div class="scrim" aria-hidden="true"></div>
 
-    <header class="top">
-        <div class="pl-name"><b id="plName"></b><span id="count"></span><a id="apple" href="#" target="_blank" rel="noopener">Apple Music ↗</a></div>
-        <nav class="styles" id="styles" aria-label="Visualizer"></nav>
+    <header class="bar">
+        <a class="mark" href="/">stole.cc<span>music</span></a>
+        <div class="bar-end">
+            <nav class="pill-row" id="styles" aria-label="Visualizer"></nav>
+            <button class="chip" type="button" id="songsBtn" aria-expanded="false" aria-controls="drawer" title="Songs (Q)">
+                <svg viewBox="0 0 24 24"><path d="M4 6h11M4 12h11M4 18h7M18 15.5V5l3 1.5M18 15.5a2.5 2.5 0 1 1-2.5-2.5 2.5 2.5 0 0 1 2.5 2.5Z"/></svg>Songs
+            </button>
+            <button class="chip round" type="button" id="fsBtn" aria-label="Full screen (F)" title="Full screen (F)">
+                <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+            </button>
+        </div>
     </header>
 
     <main>
         <h1 class="sr-only">Music</h1>
-        <div class="stage" id="stage" role="img" aria-label="A visualizer of the song that's playing"></div>
-        <button class="start" type="button" id="start" aria-label="Play">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.9l10.2-6.4a1 1 0 0 0 0-1.8L9.5 4.7A1 1 0 0 0 8 5.6Z"/></svg>
-        </button>
+        <section class="now" aria-live="polite">
+            <div class="cover"><img id="artA" alt=""><img id="artB" alt=""></div>
+            <div class="song" id="song">
+                <div class="song-state" id="songState">GTBSG</div>
+                <div class="song-title" id="songTitle">—</div>
+                <div class="song-sub" id="songSub"></div>
+                <div class="prog" id="prog"><span id="tCur">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" step="1" aria-label="Position" disabled><span id="tDur">0:30</span></div>
+            </div>
+        </section>
 
-        <!-- the same player as on the homepage, piece for piece -->
-        <div class="dock" id="dock">
-            <div class="deck card">
-                <img class="np-art" id="npArt" alt="" width="56" height="56">
-                <div class="np-text" id="npText">
-                    <span class="np-title" id="npTitle">—</span>
-                    <span class="np-artist" id="npArtist"></span>
-                    <span class="np-meta" id="npMeta"></span>
-                </div>
-                <div class="np-ctrls">
-                    <button class="ibtn" type="button" id="prevBtn" aria-label="Previous track">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5.9v12.2a.9.9 0 0 1-1.4.8L9.6 12.8a1 1 0 0 1 0-1.6l9-6.1a.9.9 0 0 1 1.4.8Z"/></svg>
-                    </button>
-                    <button class="ibtn ibtn-main" type="button" id="playBtn" aria-label="Play">
-                        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.9l10.2-6.4a1 1 0 0 0 0-1.8L9.5 4.7A1 1 0 0 0 8 5.6Z"/></svg>
-                        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
-                    </button>
-                    <button class="ibtn" type="button" id="nextBtn" aria-label="Next track">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5.9v12.2a.9.9 0 0 0 1.4.8l9-6.1a1 1 0 0 0 0-1.6l-9-6.1A.9.9 0 0 0 4 5.9Z"/></svg>
-                    </button>
-                </div>
-                <div class="np-seek">
-                    <span class="t" id="tCur">0:00</span>
-                    <input type="range" id="seek" min="0" max="1000" value="0" step="1" aria-label="Position" disabled>
-                    <span class="t" id="tDur">0:30</span>
-                </div>
-                <label class="np-vol">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-                    <span class="sr-only">Volume</span>
-                    <input type="range" id="vol" min="0" max="100" value="70">
-                </label>
+        <div class="ctrls" id="ctrls">
+            <div class="ctrl-row">
+                <button class="cbtn" type="button" id="prevBtn" aria-label="Previous (P)" title="Previous (P)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5.9v12.2a.9.9 0 0 1-1.4.8L9.6 12.8a1 1 0 0 1 0-1.6l9-6.1a.9.9 0 0 1 1.4.8Z"/></svg></button>
+                <button class="cbtn main" type="button" id="playBtn" aria-label="Play (Space)" title="Play or pause (Space)">
+                    <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.9l10.2-6.4a1 1 0 0 0 0-1.8L9.5 4.7A1 1 0 0 0 8 5.6Z"/></svg>
+                    <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+                </button>
+                <button class="cbtn" type="button" id="nextBtn" aria-label="Next (N)" title="Next (N)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5.9v12.2a.9.9 0 0 0 1.4.8l9-6.1a1 1 0 0 0 0-1.6l-9-6.1A.9.9 0 0 0 4 5.9Z"/></svg></button>
+            </div>
+            <label class="vol">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                <span class="sr-only">Volume</span>
+                <input type="range" id="vol" min="0" max="100" value="70">
+            </label>
+        </div>
+
+        <div class="start" id="start">
+            <div class="start-inner">
+                <button type="button" id="startBtn" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.9l10.2-6.4a1 1 0 0 0 0-1.8L9.5 4.7A1 1 0 0 0 8 5.6Z"/></svg></button>
+                <p>Space plays · Q the songs</p>
             </div>
         </div>
     </main>
+
+    <aside class="drawer" id="drawer" aria-label="Songs" aria-hidden="true">
+        <div class="dr-head">
+            <div class="dr-top"><h2><b id="plName">GTBSG</b><span id="plCount"></span></h2><a id="apple" href="#" target="_blank" rel="noopener">Apple Music ↗</a></div>
+            <label class="dr-search">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                <span class="sr-only">Search songs</span>
+                <input type="search" id="search" placeholder="Song, artist, album" autocomplete="off" spellcheck="false">
+            </label>
+        </div>
+        <ol class="dr-list" id="list"></ol>
+        <p class="dr-empty" id="empty" hidden>No songs match</p>
+    </aside>
 
     <audio id="audio" preload="auto"></audio>
     <script src="../playlist.js"></script>

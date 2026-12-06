@@ -1218,46 +1218,35 @@ button.term-max { padding: 0; border: 0; background: transparent; cursor: pointe
     #termFps { display: none; }
 }
 
-/* ---- lately, from Last.fm ------------------------------------------------------------------ */
+/* ---- recently played, from the helper ------------------------------------------------- */
 
-.stats { margin-top: 112px; }
-.stats .src { font-size: 13px; color: var(--ink-3); text-decoration: none; transition: color .25s var(--out); }
-.stats .src:hover { color: var(--ink); }
-
-.stat-cols {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
+.played { margin-top: 112px; }
+.played-card { padding: 8px 14px 10px; }
+.played-search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 44px;
+    margin: 0 -14px 6px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--line);
+    color: var(--ink-3);
 }
-.stat-card { padding: 18px 20px 12px; min-width: 0; }
-.stat-card h3 { font-size: 14px; font-weight: 600; margin-bottom: 10px; }
-
-/* top artists: ranked, the bar shows how they compare */
-.bars { list-style: none; margin: 0; padding: 0; }
-.bar-row {
-    display: grid;
-    grid-template-columns: 20px minmax(0, 1fr);
-    grid-template-areas: 'no name' 'no bar';
-    gap: 4px 10px;
-    padding: 8px 0;
-    font-size: 14px;
-}
-.bar-row .no { grid-area: no; color: var(--ink-3); font-size: 12px; padding-top: 2px; font-variant-numeric: tabular-nums; }
-.bar-row .name { grid-area: name; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; text-decoration: none; }
-.bar-row .name:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.bar-row .track { grid-area: bar; height: 6px; }
-.bar-row .fill {
-    display: block;
-    height: 6px;
-    width: var(--w);
-    min-width: 6px;
-    border-radius: 0 4px 4px 0;
-    background: var(--bar);
-    transform-origin: left;
-    transform: scaleX(0);
-}
-.stats.in .bar-row .fill { animation: grow .6s var(--out) forwards; animation-delay: calc(.1s + var(--i) * 40ms); }
-@keyframes grow { to { transform: none; } }
+.played-search svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.played-search input { flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 14px; outline: none; }
+.played-search input::placeholder { color: var(--ink-3); }
+.played-search:focus-within { color: var(--ink-2); }
+.played-count { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.played-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; }
+.played-list .row { margin: 0; }
+.played-list[hidden], .played-results[hidden] { display: none; }
+.played.in .played-list .row { animation: row-in .5s var(--out) both; animation-delay: calc(.05s + var(--i, 0) * 35ms); }
+@keyframes row-in { from { opacity: 0; transform: translateY(6px); } }
+.played-results { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 28px; padding-bottom: 2px; }
+.played-col h3 { margin: 8px 0 2px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.played-col .row { margin: 0; }
+.row.is-artist .row-art { border-radius: 50%; }
+.played-none { grid-column: 1 / -1; padding: 14px 6px; font-size: 14px; color: var(--ink-3); }
 
 /* song rows: recently played and on repeat */
 .rows { list-style: none; margin: 0; padding: 0; }
@@ -1350,8 +1339,9 @@ button.term-max { padding: 0; border: 0; background: transparent; cursor: pointe
 @media (max-width: 960px) {
     .hero { grid-template-columns: minmax(0, 1fr); gap: 40px; }
     .player { position: static; }
-    .stat-cols { grid-template-columns: minmax(0, 1fr); }
-    .crate, .stats { margin-top: 88px; }
+    .played-list, .played-results { grid-template-columns: minmax(0, 1fr); }
+    .played-list .row:nth-child(n+6) { display: none; }
+    .crate, .played { margin-top: 88px; }
     .crate-body { grid-template-columns: minmax(0, 1fr); gap: 48px; }
     .term-slot { position: relative; top: auto; height: clamp(420px, 125vw, 560px); }
 }

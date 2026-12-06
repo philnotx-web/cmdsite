@@ -11,7 +11,7 @@
 //      address, shown as a QR code): the same buttons, the volume, and what the player page shows
 //      (visualizer, lyrics, colours), passed on to the page. The phone never gets the sound.
 //   5. When turned on in its menu (with a Lanyard key), it tells stole.cc what plays, for the live
-//      strip on the homepage.
+//      strip on the homepage, and what was played (with when), for its "Recently played".
 //
 // The page talks to it over a WebSocket on 127.0.0.1:47321. Only pages from stole.cc (and from
 // localhost, for testing) may connect: a browser always says where a page comes from.
@@ -706,6 +706,7 @@ func qrCode(_ text: String, scale: CGFloat = 8) -> (image: NSImage, dataURL: Str
 // values per account ("KV") that anyone can read with that status. With a Lanyard key (the Lanyard
 // bot sends one for ".apikey"), the helper puts one there:
 //   music  what plays right now: {"v":1,"state","title","artist","album","duration","position","at"}
+//   recent, hist, hist0…  what was played (see History below)
 
 enum Keychain {
     static let service = "cc.stole.helper"
@@ -760,6 +761,165 @@ final class Lanyard {
         }.resume()
         if wait { _ = finished.wait(timeout: .now() + 2) }
     }
+
+    /// Takes one value away.
+    func delete(_ name: String) {
+        guard let key, !key.isEmpty, let url = URL(string: "https://api.lanyard.rest/v1/users/\(userID)/kv/\(name)") else { return }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpMethod = "DELETE"
+        request.setValue(key, forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: request).resume()
+    }
+}
+
+// MARK: - what was played: the homepage's "Recently played"
+//
+// Last.fm wants Pro now even for the recent tracks, so the history comes from this Mac: Apple
+// Music's own "played date" of every song in the library (read at the start and every half hour,
+// so plays on the iPhone count too, once iCloud has brought them over), plus every song the helper
+// hears playing for 30 seconds (or half of it, if shorter), songs not in the library included.
+// It's kept in ~/Library/Application Support/stole.cc Helper/history.json and, with a Lanyard key,
+// published next to "music":
+//   recent   the newest 30 plays: {"v":1,"p":[[title, artist, album, unix seconds], …]}
+//   hist     the search index, how it's split: {"v":1,"n":<pieces>,"z":"deflate-raw","at":<unix s>,"count":<songs>}
+//   hist0…   the index itself: {"v":1,"a":[artists],"l":[albums],"s":[[title, artist#, album#, last played, plays], …]}
+//            newest first, the newest 1,200 songs, deflated and in base64, cut into pieces of 28,000
+
+final class History {
+    struct Song: Codable { var title: String; var artist: String; var album: String; var last: Double; var plays: Int }
+    struct Play: Codable { var title: String; var artist: String; var album: String; var at: Double }
+    private struct Saved: Codable { var songs: [Song]; var plays: [Play] }
+
+    private(set) var songs: [String: Song] = [:]
+    private(set) var plays: [Play] = []          // newest first
+    private(set) var libraryError: String?
+    private let file: URL
+    private lazy var libraryScript: NSAppleScript? = {
+        let script = NSAppleScript(source: """
+        if application "Music" is running then
+            tell application "Music"
+                set r to a reference to (every track of library playlist 1 whose played count > 0)
+                return {name of r, artist of r, album of r, played date of r, played count of r}
+            end tell
+        else
+            return "off"
+        end if
+        """)
+        var error: NSDictionary?
+        script?.compileAndReturnError(&error)
+        return script
+    }()
+
+    init() {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory())
+        let dir = base.appendingPathComponent("stole.cc Helper", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        file = dir.appendingPathComponent("history.json")
+        if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
+            for s in saved.songs { songs[History.key(s.title, s.artist, s.album)] = s }
+            plays = saved.plays
+        }
+    }
+
+    static func key(_ title: String, _ artist: String, _ album: String) -> String {
+        [title, artist, album].map { $0.lowercased() }.joined(separator: "\u{1F}")
+    }
+
+    var count: Int { songs.count }
+
+    /// Newest first.
+    var sorted: [Song] { songs.values.sorted { $0.last > $1.last } }
+
+    private func save() {
+        let keep = Array(sorted.prefix(5000))
+        guard let data = try? JSONEncoder().encode(Saved(songs: keep, plays: plays)) else { return }
+        try? data.write(to: file, options: .atomic)
+    }
+
+    /// A song heard just now.
+    func played(_ t: Track, at date: Date = Date()) {
+        let at = date.timeIntervalSince1970
+        let k = History.key(t.title, t.artist, t.album)
+        var song = songs[k] ?? Song(title: t.title, artist: t.artist, album: t.album, last: 0, plays: 0)
+        song.last = max(song.last, at)
+        song.plays += 1
+        songs[k] = song
+        plays.insert(Play(title: t.title, artist: t.artist, album: t.album, at: at), at: 0)
+        if plays.count > 60 { plays.removeLast(plays.count - 60) }
+        save()
+    }
+
+    /// Apple Music's memory of the library. Call on the main thread; says whether anything changed.
+    @discardableResult
+    func readLibrary() -> Bool {
+        guard let script = libraryScript else { return false }
+        var error: NSDictionary?
+        let result = script.executeAndReturnError(&error)
+        if let error {
+            libraryError = (error[NSAppleScript.errorMessage] as? String) ?? "AppleScript \(error[NSAppleScript.errorNumber] ?? "")"
+            return false
+        }
+        libraryError = nil
+        guard result.numberOfItems == 5, let names = result.atIndex(1), let artists = result.atIndex(2),
+              let albums = result.atIndex(3), let dates = result.atIndex(4), let counts = result.atIndex(5) else { return false }
+        let n = names.numberOfItems
+        guard n > 0 else { return false }
+        let newestPlay = plays.first?.at ?? 0
+        var changed = false
+        var caught: [Play] = []
+        for i in 1...n {
+            guard let title = names.atIndex(i)?.stringValue, !title.isEmpty, let date = dates.atIndex(i)?.dateValue else { continue }
+            let artist = artists.atIndex(i)?.stringValue ?? ""
+            let album = albums.atIndex(i)?.stringValue ?? ""
+            let count = Int(counts.atIndex(i)?.int32Value ?? 0)
+            let at = date.timeIntervalSince1970
+            let k = History.key(title, artist, album)
+            var song = songs[k] ?? Song(title: title, artist: artist, album: album, last: 0, plays: 0)
+            if at > song.last + 1 || count > song.plays {
+                // a play the helper didn't hear (another device, or before it ran): into the recent ones too,
+                // unless it's the end of one it heard itself
+                if at > newestPlay + 1, !plays.contains(where: { History.key($0.title, $0.artist, $0.album) == k && abs($0.at - at) < 900 }) {
+                    caught.append(Play(title: title, artist: artist, album: album, at: at))
+                }
+                song.last = max(song.last, at)
+                song.plays = max(song.plays, count)
+                songs[k] = song
+                changed = true
+            }
+        }
+        if !caught.isEmpty {
+            plays = Array((plays + caught).sorted { $0.at > $1.at }.prefix(60))
+        }
+        if changed { save() }
+        return changed
+    }
+
+    /// The newest 30 plays, for "recent".
+    func recentJSON() -> String? {
+        let p = plays.prefix(30).map { [$0.title, $0.artist, $0.album, Int($0.at)] as [Any] }
+        guard let data = try? JSONSerialization.data(withJSONObject: ["v": 1, "p": p] as [String: Any]) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// The search index, deflated and in base64 (empty when there's nothing yet).
+    func indexText() -> String? {
+        var artists: [String] = [], albums: [String] = []
+        var artistNo: [String: Int] = [:], albumNo: [String: Int] = [:]
+        let cut = { (s: String) -> String in s.count > 120 ? String(s.prefix(120)) : s }
+        var rows: [[Any]] = []
+        for s in sorted.prefix(1200) {
+            let a: Int
+            if let n = artistNo[s.artist] { a = n } else { a = artists.count; artistNo[s.artist] = a; artists.append(cut(s.artist)) }
+            let l: Int
+            if let n = albumNo[s.album] { l = n } else { l = albums.count; albumNo[s.album] = l; albums.append(cut(s.album)) }
+            rows.append([cut(s.title), a, l, Int(s.last), s.plays])
+        }
+        guard !rows.isEmpty else { return nil }
+        let index: [String: Any] = ["v": 1, "a": artists, "l": albums, "s": rows]
+        guard let json = try? JSONSerialization.data(withJSONObject: index),
+              let packed = try? (json as NSData).compressed(using: .zlib) else { return nil }   // raw DEFLATE
+        return (packed as Data).base64EncodedString()
+    }
 }
 
 // MARK: - the app
@@ -781,6 +941,15 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var qr: (url: String, image: NSImage, dataURL: String)?
     private let lanyard = Lanyard()
     private var published: (state: String, id: String, at: Date, position: Double)?
+    private let history = History()
+    private var heard = (id: "", seconds: 0.0, logged: false, position: 0.0)
+    private var lastPoll = Date()
+    private var indexSent = "", indexPieces = 0, indexDirty = true
+    private var historyOn: Bool {
+        get { UserDefaults.standard.object(forKey: "historyOn") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "historyOn") }
+    }
+    private var sharing: Bool { liveOn && historyOn && lanyard.key != nil }
     private var liveOn: Bool {
         get { UserDefaults.standard.bool(forKey: "liveOn") }
         set { UserDefaults.standard.set(newValue, forKey: "liveOn") }
@@ -897,6 +1066,85 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // what's playing, every second
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.poll(force: false) }
         poll(force: true)
+
+        // what was played: Apple Music's library now and every half hour, the index out every ten minutes
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.readLibrary() }
+        Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in self?.readLibrary() }
+        Timer.scheduledTimer(withTimeInterval: 10 * 60, repeats: true) { [weak self] _ in self?.publishIndex() }
+    }
+
+    // ---- what was played, on stole.cc ----
+
+    private func readLibrary() {
+        if history.readLibrary() { indexDirty = true; publishRecent() }
+        publishIndex()
+    }
+
+    /// The newest plays: after every song.
+    private func publishRecent() {
+        guard sharing, let text = history.recentJSON() else { return }
+        lanyard.put("recent", text)
+    }
+
+    /// The search index: when it changed, at most every ten minutes (and once at the start).
+    private func publishIndex(force: Bool = false) {
+        guard sharing, indexDirty || force, let text = history.indexText() else { return }
+        indexDirty = false
+        guard text != indexSent || force else { return }
+        let size = 28000
+        var pieces: [String] = []
+        var i = text.startIndex
+        while i < text.endIndex {
+            let j = text.index(i, offsetBy: size, limitedBy: text.endIndex) ?? text.endIndex
+            pieces.append(String(text[i..<j]))
+            i = j
+        }
+        for (n, piece) in pieces.enumerated() { lanyard.put("hist\(n)", piece) }
+        if indexPieces > pieces.count { for n in pieces.count..<indexPieces { lanyard.delete("hist\(n)") } }
+        let meta: [String: Any] = ["v": 1, "n": pieces.count, "z": "deflate-raw", "at": Int(Date().timeIntervalSince1970), "count": min(history.count, 1200)]
+        if let data = try? JSONSerialization.data(withJSONObject: meta), let m = String(data: data, encoding: .utf8) {
+            // the pieces first, then what says how many there are
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.lanyard.put("hist", m) }
+        }
+        indexSent = text
+        indexPieces = pieces.count
+    }
+
+    /// Takes the history off stole.cc.
+    private func unpublishHistory() {
+        guard lanyard.key != nil else { return }
+        lanyard.delete("recent")
+        lanyard.delete("hist")
+        for n in 0..<max(indexPieces, 1) { lanyard.delete("hist\(n)") }
+        indexSent = ""
+        indexPieces = 0
+    }
+
+    @objc private func toggleHistory() {
+        if historyOn { unpublishHistory() }
+        historyOn.toggle()
+        if sharing { indexDirty = true; publishRecent(); publishIndex(force: true) }
+    }
+
+    /// A song that played for 30 seconds (or half of it, if shorter) counts as played.
+    private func listen(_ now: Track) {
+        let date = Date()
+        let dt = min(2, date.timeIntervalSince(lastPoll))
+        lastPoll = date
+        guard now.state == "playing", !now.title.isEmpty else { return }
+        // another song, or the same one again from the start
+        if now.id != heard.id || (now.position < 5 && heard.position > now.position + 10) {
+            heard = (now.id, 0, false, now.position)
+        }
+        heard.seconds += dt
+        heard.position = now.position
+        let needed = now.duration > 0 ? min(30, now.duration / 2) : 30
+        if !heard.logged, heard.seconds >= needed {
+            heard.logged = true
+            history.played(now)
+            indexDirty = true
+            publishRecent()
+        }
     }
 
     // ---- live on stole.cc, through Lanyard ----
@@ -923,16 +1171,16 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleLive() {
         if lanyard.key == nil { askLanyard(); return }
-        if liveOn { publishLive(Track(state: "off"), last: true) }
+        if liveOn { publishLive(Track(state: "off"), last: true); unpublishHistory() }
         liveOn.toggle()
         published = nil
-        if liveOn { poll(force: true) }
+        if liveOn { poll(force: true); indexDirty = true; publishRecent(); publishIndex(force: true) }
     }
 
     @objc private func askLanyard() {
         let alert = NSAlert()
         alert.messageText = "Live auf stole.cc"
-        alert.informativeText = "Zeigt auf stole.cc, was gerade in Apple Music läuft – über Lanyard, das dort schon deinen Discord-Status zeigt.\n\nDen Schlüssel bekommst du vom Lanyard-Bot auf Discord: schreib ihm „.apikey“."
+        alert.informativeText = "Zeigt auf stole.cc, was gerade in Apple Music läuft und was zuletzt lief – über Lanyard, das dort schon deinen Discord-Status zeigt.\n\nDen Schlüssel bekommst du vom Lanyard-Bot auf Discord: schreib ihm „.apikey“."
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 58))
         let keyField = NSSecureTextField(frame: NSRect(x: 0, y: 32, width: 300, height: 24))
         keyField.placeholderString = "Lanyard-Schlüssel"
@@ -955,9 +1203,9 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !id.isEmpty { lanyard.userID = id }
             liveOn = lanyard.key != nil
             published = nil
-            if liveOn { poll(force: true) }
+            if liveOn { poll(force: true); indexDirty = true; publishRecent(); publishIndex(force: true) }
         case .alertThirdButtonReturn:
-            if liveOn { publishLive(Track(state: "off"), last: true) }
+            if liveOn { publishLive(Track(state: "off"), last: true); unpublishHistory() }
             lanyard.key = nil
             liveOn = false
         default: break
@@ -1077,6 +1325,7 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         track = now
         if changed || moved || force { broadcastBoth(now.json) }
         publishLive(now)
+        listen(now)
         if (now.state == "playing" || now.state == "paused"), now.id != artID {
             artID = now.id
             art = music.artwork()
@@ -1136,6 +1385,12 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(live)
         if liveOn, lanyard.key != nil {
             menu.addItem(info(lanyard.lastError.map { "Lanyard: \($0)" } ?? (lanyard.lastOK != nil ? "Lanyard: aktuell" : "Lanyard: wartet auf Musik")))
+            let recent = item("„Zuletzt gehört“ auf stole.cc", #selector(toggleHistory), "")
+            recent.state = historyOn ? .on : .off
+            menu.addItem(recent)
+            if historyOn {
+                menu.addItem(info(history.libraryError.map { "Verlauf: \($0)" } ?? "Verlauf: \(history.count) Songs"))
+            }
         }
         menu.addItem(item(lanyard.key == nil ? "Lanyard-Schlüssel eingeben …" : "Lanyard-Schlüssel …", #selector(askLanyard), ""))
         let only = item("Nur Apple Music hören", #selector(toggleOnlyMusic), "")

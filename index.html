@@ -294,26 +294,21 @@
         </section>
 
         <!-- Last.fm: what's been on lately; hidden on the live site until there's data -->
-        <section class="stats wrap reveal" id="stats" aria-labelledby="stats-h" hidden>
+        <section class="played wrap reveal" id="played" aria-labelledby="played-h" hidden>
             <div class="sec-head">
-                <h2 id="stats-h">Lately</h2>
-                <a class="src" href="https://www.last.fm/user/imsolost222" target="_blank" rel="noopener">via Last.fm</a>
+                <h2 id="played-h">Recently played</h2>
+                <span class="hint">from Apple Music</span>
             </div>
-            <div class="stat-cols">
-                <section class="card stat-card" aria-labelledby="recent-h">
-                    <h3 id="recent-h">Recently played</h3>
-                    <ol class="rows" id="recentList"></ol>
-                </section>
-                <section class="card stat-card" aria-labelledby="top-tracks-h">
-                    <h3 id="top-tracks-h">On repeat this month</h3>
-                    <ol class="rows" id="topTracks"></ol>
-                </section>
-                <section class="card stat-card" aria-labelledby="top-artists-h">
-                    <h3 id="top-artists-h">Top artists this month</h3>
-                    <ol class="bars" id="topArtists"></ol>
-                </section>
+            <div class="card played-card">
+                <label class="played-search">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+                    <span class="sr-only">Search what was played</span>
+                    <input type="search" id="playedQ" placeholder="When did I last play …" autocomplete="off" spellcheck="false">
+                    <span class="played-count" id="playedCount"></span>
+                </label>
+                <ol class="rows played-list" id="playedList"></ol>
+                <div class="played-results" id="playedResults" hidden></div>
             </div>
-            <p class="note" id="statsNote" hidden></p>
         </section>
 
     </main>
