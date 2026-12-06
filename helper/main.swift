@@ -1,0 +1,1198 @@
+// stole.cc Helper: a little menu bar app that lets stole.cc/player see what this Mac is playing.
+//
+// It does these things and nothing else:
+//   1. It listens to the Mac's sound (Core Audio's process tap on macOS 14.2 and later, which only
+//      needs the "system audio recording" permission; ScreenCaptureKit on older systems) and sends
+//      it, mixed to mono, to the page. The page analyses it itself, the same way it analyses a song
+//      it plays, so the visualizers sit exactly on the beat. Nothing is recorded or kept.
+//   2. It asks Apple Music what is playing: title, artist, album, where in the song, the cover.
+//   3. It passes on the page's buttons to Apple Music: next, previous, play/pause.
+//   4. When turned on in its menu, it serves a remote for the phone on the home network (at a secret
+//      address, shown as a QR code): the same buttons, the volume, and what the player page shows
+//      (visualizer, lyrics, colours), passed on to the page. The phone never gets the sound.
+//   5. When turned on in its menu (with a Lanyard key), it tells stole.cc what plays, for the live
+//      strip on the homepage.
+//
+// The page talks to it over a WebSocket on 127.0.0.1:47321. Only pages from stole.cc (and from
+// localhost, for testing) may connect: a browser always says where a page comes from.
+//
+// What goes over the socket (all JSON text, except the sound):
+//   to the page    {"type":"hello", "version", "sampleRate", "audio", "music"}
+//                  {"type":"audio", "state": "on"|"silent"|"off"|"denied", "source", "sampleRate", "message"}
+//                  {"type":"track", "state": "playing"|"paused"|"stopped"|"off"|"denied", "title", "artist",
+//                   "album", "duration", "position", "id"}
+//                  {"type":"art", "id", "data": "data:image/jpeg;base64,…"}   (or "data": null)
+//                  binary: the sound, 32-bit float, mono, at sampleRate, in pieces of about 10 ms
+//                  {"type":"remote", "enabled", "url", "qr", "phones"}      (the phone remote)
+//                  {"type":"control", "cmd": "style"|"lyrics"|"info"|"colours"|"drops", "value"}  (from the phone)
+//   from the page  {"cmd": "next"|"previous"|"playpause"}, {"cmd":"volume","value":0…100},
+//                  {"cmd":"state", "style", "lyrics", "info", "colours", "drops"}  (for the phone),
+//                  {"cmd":"remote","value":true|false}  (turns the phone remote on or off)
+//
+// Build: helper/build.sh (needs Xcode or its command line tools), or take the app the GitHub
+// workflow builds.
+
+import AppKit
+import AudioToolbox
+import CoreAudio
+import CoreImage
+import CoreMedia
+import CryptoKit
+import Network
+import ScreenCaptureKit
+import Security
+import ServiceManagement
+
+let PORT: UInt16 = 47321          // for this Mac's browser (127.0.0.1 only)
+let REMOTE_PORT: UInt16 = 47322   // for the phone, on the home network, when turned on
+let PLAYER_URL = URL(string: "https://stole.cc/player")!
+let ALLOWED_HOSTS: Set<String> = ["stole.cc", "www.stole.cc", "localhost", "127.0.0.1"]
+let MUSIC_BUNDLE = "com.apple.Music"
+let DISCORD_ID = "832332232982528000"   // whose Lanyard values the helper writes (changeable in its menu)
+
+enum HelperError: Error, CustomStringConvertible {
+    case os(String, OSStatus)
+    case message(String)
+    var description: String {
+        switch self {
+        case let .os(what, status): return "\(what) (\(status))"
+        case let .message(m): return m
+        }
+    }
+}
+
+// MARK: - the sound, waiting to be sent
+
+/// Samples from the capture (a real-time thread) to the sender (the server's queue), mixed to mono.
+final class SoundQueue {
+    private let lock = NSLock()
+    private var samples: [Float] = []
+    private(set) var level: Float = 0  // how loud the last piece was (RMS)
+
+    func push(_ list: UnsafeMutableAudioBufferListPointer) {
+        guard list.count > 0 else { return }
+        var mono: [Float]
+        if list.count == 1 {
+            // interleaved: every frame holds all channels
+            let b = list[0]
+            guard let data = b.mData else { return }
+            let ch = max(1, Int(b.mNumberChannels))
+            let frames = Int(b.mDataByteSize) / MemoryLayout<Float>.size / ch
+            let p = data.assumingMemoryBound(to: Float.self)
+            mono = [Float](repeating: 0, count: frames)
+            for i in 0..<frames {
+                var s: Float = 0
+                for c in 0..<ch { s += p[i * ch + c] }
+                mono[i] = s / Float(ch)
+            }
+        } else {
+            // one buffer per channel
+            var frames = Int.max
+            for b in list { frames = min(frames, Int(b.mDataByteSize) / MemoryLayout<Float>.size) }
+            guard frames > 0, frames != Int.max else { return }
+            mono = [Float](repeating: 0, count: frames)
+            for b in list {
+                guard let data = b.mData else { continue }
+                let p = data.assumingMemoryBound(to: Float.self)
+                for i in 0..<frames { mono[i] += p[i] }
+            }
+            let k = 1 / Float(list.count)
+            for i in 0..<frames { mono[i] *= k }
+        }
+        var sum: Float = 0
+        for s in mono { sum += s * s }
+        lock.lock()
+        samples.append(contentsOf: mono)
+        if samples.count > 96000 { samples.removeFirst(samples.count - 96000) }  // nobody's taking them
+        level = mono.isEmpty ? 0 : (sum / Float(mono.count)).squareRoot()
+        lock.unlock()
+    }
+
+    func take() -> [Float] {
+        lock.lock()
+        defer { lock.unlock() }
+        let out = samples
+        samples.removeAll(keepingCapacity: true)
+        return out
+    }
+}
+
+// MARK: - listening: Core Audio process tap (macOS 14.2+)
+
+@available(macOS 14.2, *)
+final class TapSource {
+    private let sound: SoundQueue
+    private var tapID = AudioObjectID(kAudioObjectUnknown)
+    private var aggregateID = AudioObjectID(kAudioObjectUnknown)
+    private var procID: AudioDeviceIOProcID?
+    private(set) var sampleRate: Double = 48000
+
+    init(sound: SoundQueue) { self.sound = sound }
+
+    func start(onlyPID: pid_t?) throws {
+        let desc: CATapDescription
+        if let pid = onlyPID, let process = audioProcess(of: pid) {
+            desc = CATapDescription(stereoMixdownOfProcesses: [process])
+        } else {
+            desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        }
+        desc.uuid = UUID()
+        desc.name = "stole.cc Helper"
+        desc.isPrivate = true
+        desc.muteBehavior = .unmuted
+
+        var tap = AudioObjectID(kAudioObjectUnknown)
+        var err = AudioHardwareCreateProcessTap(desc, &tap)
+        guard err == noErr else { throw HelperError.os("Could not create the audio tap", err) }
+        tapID = tap
+
+        var format = AudioStreamBasicDescription()
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioTapPropertyFormat, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        if AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &format) == noErr, format.mSampleRate > 0 {
+            sampleRate = format.mSampleRate
+        }
+
+        // the tap runs inside a private aggregate device, clocked by the current output
+        let output = try defaultOutputUID()
+        let description: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "stole.cc Helper",
+            kAudioAggregateDeviceUIDKey: UUID().uuidString,
+            kAudioAggregateDeviceMainSubDeviceKey: output,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceIsStackedKey: false,
+            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: output]],
+            kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: desc.uuid.uuidString]],
+        ]
+        var aggregate = AudioObjectID(kAudioObjectUnknown)
+        err = AudioHardwareCreateAggregateDevice(description as CFDictionary, &aggregate)
+        guard err == noErr else { stop(); throw HelperError.os("Could not create the aggregate device", err) }
+        aggregateID = aggregate
+
+        let sound = self.sound
+        err = AudioDeviceCreateIOProcIDWithBlock(&procID, aggregate, nil) { _, input, _, _, _ in
+            sound.push(UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)))
+        }
+        guard err == noErr else { stop(); throw HelperError.os("Could not listen to the device", err) }
+        err = AudioDeviceStart(aggregate, procID)
+        guard err == noErr else { stop(); throw HelperError.os("Could not start listening", err) }
+    }
+
+    func stop() {
+        if aggregateID != kAudioObjectUnknown {
+            if let procID {
+                AudioDeviceStop(aggregateID, procID)
+                AudioDeviceDestroyIOProcID(aggregateID, procID)
+            }
+            AudioHardwareDestroyAggregateDevice(aggregateID)
+        }
+        if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
+        procID = nil
+        aggregateID = AudioObjectID(kAudioObjectUnknown)
+        tapID = AudioObjectID(kAudioObjectUnknown)
+    }
+
+    private func audioProcess(of pid: pid_t) -> AudioObjectID? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var qualifier = pid
+        var object = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let err = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, UInt32(MemoryLayout<pid_t>.size), &qualifier, &size, &object)
+        return err == noErr && object != kAudioObjectUnknown ? object : nil
+    }
+}
+
+func defaultOutputUID() throws -> String {
+    var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var device = AudioObjectID(kAudioObjectUnknown)
+    var size = UInt32(MemoryLayout<AudioObjectID>.size)
+    var err = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
+    guard err == noErr, device != kAudioObjectUnknown else { throw HelperError.os("No output device", err) }
+    address.mSelector = kAudioDevicePropertyDeviceUID
+    var uid: Unmanaged<CFString>?
+    size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    err = withUnsafeMutablePointer(to: &uid) { AudioObjectGetPropertyData(device, &address, 0, nil, &size, $0) }
+    guard err == noErr, let value = uid?.takeRetainedValue() else { throw HelperError.os("The output device has no ID", err) }
+    return value as String
+}
+
+// MARK: - listening: ScreenCaptureKit (macOS 13 to 14.1)
+
+final class StreamSource: NSObject, SCStreamOutput, SCStreamDelegate {
+    private let sound: SoundQueue
+    private var stream: SCStream?
+    private let queue = DispatchQueue(label: "cc.stole.helper.stream")
+    let sampleRate: Double = 48000
+    var onStop: ((Error) -> Void)?
+
+    init(sound: SoundQueue) { self.sound = sound }
+
+    func start(onlyBundle: String?, done: @escaping (Error?) -> Void) {
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
+            guard let content, let display = content.displays.first else {
+                done(error ?? HelperError.message("No display to capture from"))
+                return
+            }
+            let filter: SCContentFilter
+            if let bundle = onlyBundle, let app = content.applications.first(where: { $0.bundleIdentifier == bundle }) {
+                filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
+            } else {
+                let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+                filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: [])
+            }
+            let config = SCStreamConfiguration()
+            config.capturesAudio = true
+            config.excludesCurrentProcessAudio = true
+            config.sampleRate = Int(self.sampleRate)
+            config.channelCount = 2
+            config.width = 2
+            config.height = 2
+            config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+            config.showsCursor = false
+            let stream = SCStream(filter: filter, configuration: config, delegate: self)
+            do {
+                try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: self.queue)
+                try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.queue)
+            } catch {
+                done(error)
+                return
+            }
+            self.stream = stream
+            stream.startCapture { error in done(error) }
+        }
+    }
+
+    func stop() {
+        stream?.stopCapture { _ in }
+        stream = nil
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .audio, sampleBuffer.isValid else { return }
+        try? sampleBuffer.withAudioBufferList { list, _ in sound.push(list) }
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        onStop?(error)
+    }
+}
+
+// MARK: - Apple Music
+
+struct Track: Equatable {
+    var state = "off"
+    var title = "", artist = "", album = ""
+    var duration: Double = 0, position: Double = 0
+    var id = ""
+    var volume = -1
+
+    var json: [String: Any] {
+        var j: [String: Any] = ["type": "track", "state": state, "title": title, "artist": artist, "album": album, "duration": duration, "position": position, "id": id]
+        if volume >= 0 { j["volume"] = volume }
+        return j
+    }
+}
+
+final class Music {
+    private let US = "\u{1F}"  // between the fields of the answer
+    private lazy var nowScript = compile("""
+    if application "Music" is running then
+        set sep to character id 31
+        tell application "Music"
+            set st to player state as string
+            set v to sound volume
+            if st is "stopped" then return "stopped" & sep & sep & sep & sep & sep & sep & sep & (v as string)
+            set t to current track
+            set d to 0
+            try
+                set d to duration of t
+            end try
+            set al to ""
+            try
+                set al to album of t
+            end try
+            set pid to ""
+            try
+                set pid to persistent ID of t
+            end try
+            return st & sep & (name of t) & sep & (artist of t) & sep & al & sep & (d as string) & sep & (player position as string) & sep & pid & sep & (v as string)
+        end tell
+    else
+        return "off"
+    end if
+    """)
+    private lazy var artScript = compile("""
+    tell application "Music"
+        return raw data of artwork 1 of current track
+    end tell
+    """)
+
+    private func compile(_ source: String) -> NSAppleScript? {
+        let script = NSAppleScript(source: source)
+        var error: NSDictionary?
+        script?.compileAndReturnError(&error)
+        return script
+    }
+
+    /// What's playing now. Call on the main thread.
+    func now() -> Track {
+        var t = Track()
+        guard let script = nowScript else { return t }
+        var error: NSDictionary?
+        let result = script.executeAndReturnError(&error)
+        if let error {
+            let code = error[NSAppleScript.errorNumber] as? Int ?? 0
+            // -1743: not allowed to control Music; -600: it quit while asked
+            t.state = code == -1743 ? "denied" : "off"
+            return t
+        }
+        let parts = (result.stringValue ?? "off").components(separatedBy: US)
+        t.state = parts[0]
+        if parts.count >= 7, t.state != "stopped" {
+            t.title = parts[1]
+            t.artist = parts[2]
+            t.album = parts[3]
+            t.duration = Double(parts[4].replacingOccurrences(of: ",", with: ".")) ?? 0
+            t.position = Double(parts[5].replacingOccurrences(of: ",", with: ".")) ?? 0
+            t.id = parts[6].isEmpty ? "\(t.title)|\(t.artist)" : parts[6]
+        }
+        if parts.count >= 8, let v = Int(parts[7]) { t.volume = v }
+        return t
+    }
+
+    /// The cover of the current track, small, as a data URL. Call on the main thread.
+    func artwork() -> String? {
+        guard let script = artScript else { return nil }
+        var error: NSDictionary?
+        let result = script.executeAndReturnError(&error)
+        guard error == nil else { return nil }
+        let data = result.data
+        guard !data.isEmpty, let image = NSImage(data: data) else { return nil }
+        let side: CGFloat = 640
+        let scale = min(1, side / max(image.size.width, image.size.height, 1))
+        let size = NSSize(width: max(1, (image.size.width * scale).rounded()), height: max(1, (image.size.height * scale).rounded()))
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSGraphicsContext.current?.imageInterpolation = .high
+        image.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.86]) else { return nil }
+        return "data:image/jpeg;base64," + jpeg.base64EncodedString()
+    }
+
+    /// next, previous, playpause, or volume (with a value from 0 to 100).
+    func command(_ cmd: String, value: Any? = nil) {
+        let verb: String
+        switch cmd {
+        case "next": verb = "next track"
+        case "previous": verb = "back track"
+        case "playpause": verb = "playpause"
+        case "volume":
+            let n = (value as? NSNumber)?.intValue ?? Int("\(value ?? "")") ?? -1
+            guard (0...100).contains(n) else { return }
+            verb = "set sound volume to \(n)"
+        default: return
+        }
+        let script = NSAppleScript(source: "if application \"Music\" is running then tell application \"Music\" to \(verb)")
+        var error: NSDictionary?
+        script?.executeAndReturnError(&error)
+    }
+}
+
+// MARK: - the servers: one for this Mac's browser, one for the phone
+
+enum ServerKind { case local, remote }
+
+final class Client {
+    let connection: NWConnection
+    private var buffer: [UInt8] = []
+    private(set) var open = false
+    private weak var server: Server?
+
+    init(_ connection: NWConnection, server: Server) {
+        self.connection = connection
+        self.server = server
+    }
+
+    func start(on queue: DispatchQueue) {
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled: self.map { $0.server?.drop($0) }
+            default: break
+            }
+        }
+        connection.start(queue: queue)
+        receive()
+    }
+
+    private func receive() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { [weak self] data, _, complete, error in
+            guard let self else { return }
+            if let data, !data.isEmpty {
+                self.buffer.append(contentsOf: data)
+                self.process()
+            }
+            if complete || error != nil { self.close(); return }
+            self.receive()
+        }
+    }
+
+    private func process() {
+        if !open {
+            guard let end = find([13, 10, 13, 10]) else {
+                if buffer.count > 16384 { close() }
+                return
+            }
+            let head = String(decoding: buffer[0..<end], as: UTF8.self)
+            buffer.removeFirst(end + 4)
+            handshake(head)
+        }
+        while open, let (op, payload) = frame() {
+            switch op {
+            case 0x1: server?.received(String(decoding: payload, as: UTF8.self), from: self)
+            case 0x8: send(0x8, Data()); close(); return
+            case 0x9: send(0xA, Data(payload))
+            default: break
+            }
+        }
+    }
+
+    private func find(_ needle: [UInt8]) -> Int? {
+        guard buffer.count >= needle.count else { return nil }
+        for i in 0...(buffer.count - needle.count) where buffer[i] == needle[0] {
+            if Array(buffer[i..<(i + needle.count)]) == needle { return i }
+        }
+        return nil
+    }
+
+    private func handshake(_ head: String) {
+        guard let server else { close(); return }
+        var headers: [String: String] = [:]
+        let lines = head.components(separatedBy: "\r\n")
+        let request = (lines.first ?? "").split(separator: " ")
+        let path = request.count > 1 ? String(request[1]).components(separatedBy: "?")[0] : "/"
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            headers[line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        }
+        let upgrade = headers["upgrade"]?.lowercased() == "websocket"
+
+        switch server.kind {
+        case .local:
+            // only pages from stole.cc (or from this Mac, for testing)
+            let origin = headers["origin"] ?? ""
+            let host = URLComponents(string: origin)?.host?.lowercased() ?? ""
+            guard ALLOWED_HOSTS.contains(host) else { respond("403 Forbidden", "text/plain", Data("Only stole.cc may connect.\n".utf8)); return }
+            guard upgrade else { respond("200 OK", "text/plain", Data("stole.cc Helper is running.\n".utf8)); return }
+        case .remote:
+            // the phone: only at the secret address; the page there, and its socket
+            let base = "/r/\(server.token)"
+            if !upgrade, path == base || path == base + "/" {
+                respond("200 OK", "text/html; charset=utf-8", server.page)
+                return
+            }
+            guard upgrade, path == base + "/ws" else { respond("404 Not Found", "text/plain", Data("Not here.\n".utf8)); return }
+        }
+        guard let key = headers["sec-websocket-key"] else { respond("400 Bad Request", "text/plain", Data()); return }
+        let digest = Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))
+        let accept = Data(digest).base64EncodedString()
+        let reply = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"
+        connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in })
+        open = true
+        server.opened(self)
+    }
+
+    private func respond(_ status: String, _ type: String, _ body: Data) {
+        var reply = Data("HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".utf8)
+        reply.append(body)
+        connection.send(content: reply, completion: .contentProcessed { [weak self] _ in self?.close() })
+    }
+
+    /// One whole frame from the buffer, unmasked, if it's all there.
+    private func frame() -> (UInt8, [UInt8])? {
+        guard buffer.count >= 2 else { return nil }
+        let op = buffer[0] & 0x0F
+        let masked = buffer[1] & 0x80 != 0
+        var length = Int(buffer[1] & 0x7F)
+        var at = 2
+        if length == 126 {
+            guard buffer.count >= 4 else { return nil }
+            length = Int(buffer[2]) << 8 | Int(buffer[3])
+            at = 4
+        } else if length == 127 {
+            guard buffer.count >= 10 else { return nil }
+            length = 0
+            for i in 0..<8 { length = length << 8 | Int(buffer[2 + i]) }
+            at = 10
+        }
+        var mask: [UInt8] = [0, 0, 0, 0]
+        if masked {
+            guard buffer.count >= at + 4 else { return nil }
+            mask = Array(buffer[at..<(at + 4)])
+            at += 4
+        }
+        guard length < (1 << 24), buffer.count >= at + length else { return nil }
+        var payload = Array(buffer[at..<(at + length)])
+        if masked { for i in 0..<payload.count { payload[i] ^= mask[i & 3] } }
+        buffer.removeFirst(at + length)
+        return (op, payload)
+    }
+
+    func send(_ op: UInt8, _ payload: Data) {
+        var head: [UInt8] = [0x80 | op]
+        let n = payload.count
+        if n < 126 {
+            head.append(UInt8(n))
+        } else if n < 65536 {
+            head += [126, UInt8(n >> 8), UInt8(n & 0xFF)]
+        } else {
+            head.append(127)
+            for i in (0..<8).reversed() { head.append(UInt8((n >> (i * 8)) & 0xFF)) }
+        }
+        var data = Data(head)
+        data.append(payload)
+        connection.send(content: data, completion: .contentProcessed { _ in })
+    }
+
+    func sendJSON(_ object: [String: Any]) {
+        guard open, let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        send(0x1, data)
+    }
+
+    func close() {
+        open = false
+        connection.cancel()
+    }
+}
+
+final class Server {
+    let kind: ServerKind
+    let port: UInt16
+    let queue: DispatchQueue
+    var token = ""          // remote: the secret part of the address
+    var page = Data()       // remote: the page it serves
+    private var listener: NWListener?
+    private var clients: [ObjectIdentifier: Client] = [:]
+    private var wanted = false
+    var onOpen: ((Client) -> Void)?
+    var onMessage: (([String: Any]) -> Void)?
+    var onCount: ((Int) -> Void)?
+    private(set) var error: String?
+
+    init(kind: ServerKind, port: UInt16) {
+        self.kind = kind
+        self.port = port
+        self.queue = DispatchQueue(label: "cc.stole.helper.server.\(port)")
+    }
+
+    func start() {
+        wanted = true
+        guard listener == nil else { return }
+        do {
+            let params = NWParameters.tcp
+            if kind == .local { params.requiredInterfaceType = .loopback }  // this Mac only
+            params.allowLocalEndpointReuse = true
+            let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: port)!)
+            listener.newConnectionHandler = { [weak self] connection in
+                guard let self else { return }
+                let client = Client(connection, server: self)
+                self.clients[ObjectIdentifier(client)] = client
+                client.start(on: self.queue)
+            }
+            listener.stateUpdateHandler = { [weak self] state in
+                guard let self else { return }
+                switch state {
+                case .ready: self.error = nil
+                case let .failed(err):
+                    self.error = "Port \(self.port): \(err)"
+                    self.listener?.cancel()
+                    self.listener = nil
+                    // try again in a moment (another copy may still be quitting)
+                    self.queue.asyncAfter(deadline: .now() + 3) { if self.wanted { self.start() } }
+                default: break
+                }
+            }
+            listener.start(queue: queue)
+            self.listener = listener
+        } catch {
+            self.error = "\(error)"
+        }
+    }
+
+    func stop() {
+        wanted = false
+        queue.async {
+            self.listener?.cancel()
+            self.listener = nil
+            for c in self.clients.values { c.close() }
+            self.clients.removeAll()
+            self.report()
+        }
+    }
+
+    func opened(_ client: Client) {
+        onOpen?(client)
+        report()
+    }
+
+    func drop(_ client: Client) {
+        queue.async {
+            self.clients[ObjectIdentifier(client)] = nil
+            self.report()
+        }
+    }
+
+    private func report() {
+        let n = clients.values.filter(\.open).count
+        DispatchQueue.main.async { self.onCount?(n) }
+    }
+
+    func received(_ text: String, from client: Client) {
+        guard let data = text.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        DispatchQueue.main.async { self.onMessage?(object) }
+    }
+
+    /// To every open client. Call on the server's queue.
+    func broadcast(_ op: UInt8, _ payload: Data) {
+        for client in clients.values where client.open { client.send(op, payload) }
+    }
+
+    func broadcastJSON(_ object: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+        queue.async { self.broadcast(0x1, data) }
+    }
+
+    var hasClients: Bool { clients.values.contains { $0.open } }
+}
+
+// MARK: - the home network: this Mac's address, and a QR code for the phone
+
+func lanAddress() -> String? {
+    var list: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&list) == 0, let first = list else { return nil }
+    defer { freeifaddrs(list) }
+    var fallback: String?
+    for item in sequence(first: first, next: { $0.pointee.ifa_next }) {
+        let ifa = item.pointee
+        guard let addr = ifa.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+        guard (ifa.ifa_flags & UInt32(IFF_UP)) != 0, (ifa.ifa_flags & UInt32(IFF_LOOPBACK)) == 0 else { continue }
+        let name = String(cString: ifa.ifa_name)
+        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+        let ip = String(cString: host)
+        if name == "en0" { return ip }
+        if fallback == nil, name.hasPrefix("en") { fallback = ip }
+    }
+    return fallback
+}
+
+func qrCode(_ text: String, scale: CGFloat = 8) -> (image: NSImage, dataURL: String)? {
+    guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+    filter.setValue(Data(text.utf8), forKey: "inputMessage")
+    filter.setValue("M", forKey: "inputCorrectionLevel")
+    guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) else { return nil }
+    let context = CIContext()
+    guard let cg = context.createCGImage(output, from: output.extent) else { return nil }
+    let rep = NSBitmapImageRep(cgImage: cg)
+    guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
+    return (NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)), "data:image/png;base64," + png.base64EncodedString())
+}
+
+// MARK: - publishing through Lanyard: the homepage's live strip
+//
+// Lanyard (api.lanyard.rest) already shows the Discord status on stole.cc. It also keeps a few
+// values per account ("KV") that anyone can read with that status. With a Lanyard key (the Lanyard
+// bot sends one for ".apikey"), the helper puts one there:
+//   music  what plays right now: {"v":1,"state","title","artist","album","duration","position","at"}
+
+enum Keychain {
+    static let service = "cc.stole.helper"
+    static func get(_ account: String) -> String? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    static func set(_ account: String, _ value: String?) {
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+        SecItemDelete(base as CFDictionary)
+        guard let value, !value.isEmpty else { return }
+        var add = base
+        add[kSecValueData as String] = Data(value.utf8)
+        SecItemAdd(add as CFDictionary, nil)
+    }
+}
+
+final class Lanyard {
+    var userID: String {
+        get { UserDefaults.standard.string(forKey: "discordID") ?? DISCORD_ID }
+        set { UserDefaults.standard.set(newValue, forKey: "discordID") }
+    }
+    var key: String? {
+        get { Keychain.get("lanyard") }
+        set { Keychain.set("lanyard", newValue) }
+    }
+    private(set) var lastError: String?
+    private(set) var lastOK: Date?
+
+    /// Puts one value; done says whether it worked (on the main thread).
+    func put(_ name: String, _ value: String, wait: Bool = false, done: ((Bool) -> Void)? = nil) {
+        guard let key, !key.isEmpty, let url = URL(string: "https://api.lanyard.rest/v1/users/\(userID)/kv/\(name)") else { done?(false); return }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpMethod = "PUT"
+        request.setValue(key, forHTTPHeaderField: "Authorization")
+        request.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(value.utf8)
+        let finished = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let ok = (200..<300).contains(status)
+            DispatchQueue.main.async {
+                if ok { self?.lastOK = Date(); self?.lastError = nil } else {
+                    let body = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                    self?.lastError = error?.localizedDescription ?? "HTTP \(status) \(body.prefix(120))"
+                }
+                done?(ok)
+            }
+            finished.signal()
+        }.resume()
+        if wait { _ = finished.wait(timeout: .now() + 2) }
+    }
+}
+
+// MARK: - the app
+
+final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let sound = SoundQueue()
+    private let local = Server(kind: .local, port: PORT)
+    private let remote = Server(kind: .remote, port: REMOTE_PORT)
+    private let music = Music()
+    private var tap: AnyObject?          // TapSource, where there is one
+    private var stream: StreamSource?
+    private var sampleRate: Double = 48000
+    private var audioState = "off", audioSource = "", audioMessage = ""
+    private var track = Track()
+    private var artID = "", art: String?
+    private var pages = 0, phones = 0
+    private var pageState: [String: Any]?
+    private var quietSince: Date?
+    private var qr: (url: String, image: NSImage, dataURL: String)?
+    private let lanyard = Lanyard()
+    private var published: (state: String, id: String, at: Date, position: Double)?
+    private var liveOn: Bool {
+        get { UserDefaults.standard.bool(forKey: "liveOn") }
+        set { UserDefaults.standard.set(newValue, forKey: "liveOn") }
+    }
+    private var statusItem: NSStatusItem!
+    private let menu = NSMenu()
+    private var sender: DispatchSourceTimer?
+    private var onlyMusic: Bool {
+        get { UserDefaults.standard.bool(forKey: "onlyMusic") }
+        set { UserDefaults.standard.set(newValue, forKey: "onlyMusic") }
+    }
+    private var remoteOn: Bool {
+        get { UserDefaults.standard.bool(forKey: "remoteOn") }
+        set { UserDefaults.standard.set(newValue, forKey: "remoteOn") }
+    }
+    /// the secret part of the phone's address: made once, kept
+    private var token: String {
+        if let t = UserDefaults.standard.string(forKey: "remoteToken"), t.count >= 16 { return t }
+        let alphabet = Array("abcdefghijkmnpqrstuvwxyz23456789")
+        let t = String((0..<20).map { _ in alphabet.randomElement()! })
+        UserDefaults.standard.set(t, forKey: "remoteToken")
+        return t
+    }
+    private var remoteURL: String { "http://\(lanAddress() ?? ProcessInfo.processInfo.hostName):\(REMOTE_PORT)/r/\(token)" }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = statusItem.button {
+            button.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "stole.cc Helper")
+            button.image?.isTemplate = true
+        }
+        menu.delegate = self
+        statusItem.menu = menu
+
+        // ---- the player page in this Mac's browser ----
+        local.onOpen = { [weak self] client in
+            // runs on the server's queue: read the state on main, then greet
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let hello: [String: Any] = ["type": "hello", "version": 2, "sampleRate": self.sampleRate, "audio": self.audioJSON, "music": self.track.json, "remote": self.remoteJSON]
+                let art: [String: Any] = ["type": "art", "id": self.artID, "data": self.art ?? NSNull()]
+                self.local.queue.async {
+                    client.sendJSON(hello)
+                    client.sendJSON(art)
+                }
+            }
+        }
+        local.onMessage = { [weak self] message in
+            guard let self, let cmd = message["cmd"] as? String else { return }
+            switch cmd {
+            case "state":
+                // what the screen shows: the phone wants to know
+                var state = message
+                state["cmd"] = nil
+                state["type"] = "page"
+                self.pageState = state
+                self.remote.broadcastJSON(state)
+            case "remote":
+                self.setRemote((message["value"] as? Bool) ?? !self.remoteOn)
+            default:
+                self.control(cmd, message["value"])
+            }
+        }
+        local.onCount = { [weak self] n in
+            guard let self else { return }
+            self.pages = n
+            if n == 0 { self.pageState = nil; self.remote.broadcastJSON(["type": "page", "connected": false]) }
+        }
+        local.start()
+
+        // ---- the phone ----
+        remote.token = token
+        remote.page = remotePage()
+        remote.onOpen = { [weak self] client in
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let hello: [String: Any] = ["type": "hello", "role": "remote", "music": self.track.json, "art": ["id": self.artID, "data": self.art ?? NSNull()] as [String: Any], "page": self.pageState ?? NSNull()]
+                self.remote.queue.async { client.sendJSON(hello) }
+            }
+        }
+        remote.onMessage = { [weak self] message in
+            guard let self, let cmd = message["cmd"] as? String else { return }
+            switch cmd {
+            case "style", "lyrics", "info", "colours", "drops":
+                // for the screen: passed on to the player page
+                self.local.broadcastJSON(["type": "control", "cmd": cmd, "value": message["value"] ?? NSNull()])
+            default:
+                self.control(cmd, message["value"])
+            }
+        }
+        remote.onCount = { [weak self] n in
+            guard let self else { return }
+            self.phones = n
+            self.local.broadcastJSON(self.remoteJSON)
+        }
+        if remoteOn { remote.start() }
+
+        startListening()
+        watchOutputDevice()
+
+        // the sound, every 10 ms, to this Mac's pages only
+        let sender = DispatchSource.makeTimerSource(queue: local.queue)
+        sender.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(2))
+        sender.setEventHandler { [weak self] in
+            guard let self else { return }
+            let samples = self.sound.take()
+            guard !samples.isEmpty, self.local.hasClients else { return }
+            let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+            self.local.broadcast(0x2, data)
+        }
+        sender.resume()
+        self.sender = sender
+
+        // what's playing, every second
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.poll(force: false) }
+        poll(force: true)
+    }
+
+    // ---- live on stole.cc, through Lanyard ----
+
+    /// What plays, when it changes (and every two minutes while it plays, so the page knows it's current).
+    private func publishLive(_ t: Track, last: Bool = false) {
+        guard liveOn, lanyard.key != nil else { return }
+        let state = (t.state == "playing" || t.state == "paused") ? t.state : "off"
+        let now = Date()
+        if !last, let p = published, p.state == state, p.id == t.id {
+            let expected = p.position + (state == "playing" ? now.timeIntervalSince(p.at) : 0)
+            let jumped = abs(expected - t.position) > 5
+            if !jumped && (state != "playing" || now.timeIntervalSince(p.at) < 120) { return }
+        }
+        published = (state, t.id, now, t.position)
+        var value: [String: Any] = ["v": 1, "state": state, "at": Int(now.timeIntervalSince1970 * 1000)]
+        if state != "off" {
+            value["title"] = t.title; value["artist"] = t.artist; value["album"] = t.album
+            value["duration"] = t.duration; value["position"] = t.position
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: value), let text = String(data: data, encoding: .utf8) else { return }
+        lanyard.put("music", text, wait: last)
+    }
+
+    @objc private func toggleLive() {
+        if lanyard.key == nil { askLanyard(); return }
+        if liveOn { publishLive(Track(state: "off"), last: true) }
+        liveOn.toggle()
+        published = nil
+        if liveOn { poll(force: true) }
+    }
+
+    @objc private func askLanyard() {
+        let alert = NSAlert()
+        alert.messageText = "Live auf stole.cc"
+        alert.informativeText = "Zeigt auf stole.cc, was gerade in Apple Music läuft – über Lanyard, das dort schon deinen Discord-Status zeigt.\n\nDen Schlüssel bekommst du vom Lanyard-Bot auf Discord: schreib ihm „.apikey“."
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 58))
+        let keyField = NSSecureTextField(frame: NSRect(x: 0, y: 32, width: 300, height: 24))
+        keyField.placeholderString = "Lanyard-Schlüssel"
+        keyField.stringValue = lanyard.key ?? ""
+        let idField = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        idField.placeholderString = "Discord-ID"
+        idField.stringValue = lanyard.userID
+        box.addSubview(keyField)
+        box.addSubview(idField)
+        alert.accessoryView = box
+        alert.addButton(withTitle: "Sichern")
+        alert.addButton(withTitle: "Abbrechen")
+        if lanyard.key != nil { alert.addButton(withTitle: "Schlüssel löschen") }
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.initialFirstResponder = keyField
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            lanyard.key = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let id = idField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !id.isEmpty { lanyard.userID = id }
+            liveOn = lanyard.key != nil
+            published = nil
+            if liveOn { poll(force: true) }
+        case .alertThirdButtonReturn:
+            if liveOn { publishLive(Track(state: "off"), last: true) }
+            lanyard.key = nil
+            liveOn = false
+        default: break
+        }
+    }
+
+    /// next / previous / playpause / volume, from the page or the phone
+    private func control(_ cmd: String, _ value: Any?) {
+        music.command(cmd, value: value)
+        // look again soon, so both hear about the new song (or volume) right away
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.poll(force: true) }
+    }
+
+    private func broadcastBoth(_ object: [String: Any]) {
+        local.broadcastJSON(object)
+        remote.broadcastJSON(object)
+    }
+
+    // ---- the phone as the remote ----
+
+    private var remoteJSON: [String: Any] {
+        guard remoteOn else { return ["type": "remote", "enabled": false] }
+        let url = remoteURL
+        if qr?.url != url, let made = qrCode(url) { qr = (url, made.image, made.dataURL) }
+        return ["type": "remote", "enabled": true, "url": url, "qr": qr?.dataURL ?? "", "phones": phones]
+    }
+
+    private func setRemote(_ on: Bool) {
+        remoteOn = on
+        if on { remote.token = token; remote.start() } else { remote.stop() }
+        local.broadcastJSON(remoteJSON)
+    }
+
+    private func remotePage() -> Data {
+        if let url = Bundle.main.url(forResource: "remote", withExtension: "html"), let data = try? Data(contentsOf: url) { return data }
+        return Data("<!doctype html><meta name=viewport content='width=device-width'><title>stole.cc remote</title><p style='font:16px system-ui;padding:24px'>The remote page is missing from the app. Build it with helper/build.sh.</p>".utf8)
+    }
+
+    @objc private func showQR() {
+        guard remoteOn, let made = qrCode(remoteURL, scale: 10) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Handy als Fernbedienung"
+        alert.informativeText = "Mit der Kamera des Handys scannen (gleiches WLAN wie der Mac):\n\(remoteURL)"
+        let view = NSImageView(frame: NSRect(x: 0, y: 0, width: 240, height: 240))
+        view.image = made.image
+        view.imageScaling = .scaleProportionallyUpOrDown
+        alert.accessoryView = view
+        alert.addButton(withTitle: "Fertig")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    // ---- listening ----
+
+    private var audioJSON: [String: Any] {
+        ["type": "audio", "state": audioState, "source": audioSource, "sampleRate": sampleRate, "message": audioMessage]
+    }
+
+    private func setAudio(_ state: String, _ source: String, _ message: String = "") {
+        audioState = state; audioSource = source; audioMessage = message
+        local.broadcastJSON(audioJSON)
+    }
+
+    private func startListening() {
+        stopListening()
+        let musicApp = NSRunningApplication.runningApplications(withBundleIdentifier: MUSIC_BUNDLE).first
+        if #available(macOS 14.2, *) {
+            let t = TapSource(sound: sound)
+            do {
+                try t.start(onlyPID: onlyMusic ? musicApp?.processIdentifier : nil)
+                tap = t
+                sampleRate = t.sampleRate
+                setAudio("on", "tap")
+                return
+            } catch {
+                audioMessage = "\(error)"
+            }
+        }
+        let s = StreamSource(sound: sound)
+        s.onStop = { [weak self] error in DispatchQueue.main.async { self?.setAudio("off", "stream", "\(error)") } }
+        stream = s
+        sampleRate = s.sampleRate
+        s.start(onlyBundle: onlyMusic ? MUSIC_BUNDLE : nil) { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let error {
+                    let denied = (error as NSError).code == -3801  // SCStreamError.userDeclined
+                    self.setAudio(denied ? "denied" : "off", "stream", "\(error)")
+                } else {
+                    self.setAudio("on", "stream")
+                }
+            }
+        }
+    }
+
+    private func stopListening() {
+        if #available(macOS 14.2, *) { (tap as? TapSource)?.stop() }
+        tap = nil
+        stream?.stop()
+        stream = nil
+    }
+
+    /// When the sound goes elsewhere (headphones in or out), listen there.
+    private func watchOutputDevice() {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main) { [weak self] _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.startListening() }
+        }
+    }
+
+    // ---- Apple Music ----
+
+    private func poll(force: Bool) {
+        let now = music.now()
+        let changed = now.state != track.state || now.id != track.id || now.title != track.title || now.volume != track.volume
+        let moved = abs(now.position - track.position) > 0.01
+        track = now
+        if changed || moved || force { broadcastBoth(now.json) }
+        publishLive(now)
+        if (now.state == "playing" || now.state == "paused"), now.id != artID {
+            artID = now.id
+            art = music.artwork()
+            broadcastBoth(["type": "art", "id": artID, "data": art ?? NSNull()])
+        }
+        // sound that stays silent while Music plays: most likely the permission is missing
+        if audioState == "on" || audioState == "silent" {
+            if now.state == "playing" && sound.level < 1e-6 {
+                if quietSince == nil { quietSince = Date() }
+                if let q = quietSince, Date().timeIntervalSince(q) > 4, audioState != "silent" {
+                    setAudio("silent", audioSource, "Music plays, but no sound arrives: allow system audio recording for stole.cc Helper.")
+                }
+            } else {
+                quietSince = nil
+                if audioState == "silent" { setAudio("on", audioSource) }
+            }
+        }
+    }
+
+    // ---- the menu ----
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let title = NSMenuItem(title: "stole.cc Helper", action: nil, keyEquivalent: "")
+        title.isEnabled = false
+        menu.addItem(title)
+
+        let soundLine: String
+        switch audioState {
+        case "on": soundLine = "Ton: läuft (\(Int(sampleRate / 1000)) kHz, \(audioSource == "tap" ? "Core Audio" : "ScreenCaptureKit"))"
+        case "silent": soundLine = "Ton: kommt nichts an – Berechtigung prüfen"
+        case "denied": soundLine = "Ton: keine Berechtigung"
+        default: soundLine = "Ton: aus" + (audioMessage.isEmpty ? "" : " – \(audioMessage)")
+        }
+        menu.addItem(info(soundLine))
+        let musicLine: String
+        switch track.state {
+        case "playing", "paused": musicLine = "\(track.state == "playing" ? "▶︎" : "❚❚") \(track.title) – \(track.artist)"
+        case "denied": musicLine = "Apple Music: keine Berechtigung"
+        case "stopped": musicLine = "Apple Music: gestoppt"
+        default: musicLine = "Apple Music: nicht geöffnet"
+        }
+        menu.addItem(info(musicLine))
+        menu.addItem(info(local.error.map { "Server: \($0)" } ?? (pages == 1 ? "1 Seite verbunden" : "\(pages) Seiten verbunden")))
+        menu.addItem(.separator())
+
+        menu.addItem(item("stole.cc/player öffnen", #selector(openPlayer), "o"))
+        let phone = item("Handy als Fernbedienung", #selector(toggleRemote), "")
+        phone.state = remoteOn ? .on : .off
+        menu.addItem(phone)
+        if remoteOn {
+            menu.addItem(item("QR-Code fürs Handy …", #selector(showQR), ""))
+            menu.addItem(info(remote.error.map { "Fernbedienung: \($0)" } ?? (phones == 1 ? "1 Handy verbunden" : "\(phones) Handys verbunden")))
+        }
+        let live = item("Live auf stole.cc zeigen", #selector(toggleLive), "")
+        live.state = liveOn && lanyard.key != nil ? .on : .off
+        menu.addItem(live)
+        if liveOn, lanyard.key != nil {
+            menu.addItem(info(lanyard.lastError.map { "Lanyard: \($0)" } ?? (lanyard.lastOK != nil ? "Lanyard: aktuell" : "Lanyard: wartet auf Musik")))
+        }
+        menu.addItem(item(lanyard.key == nil ? "Lanyard-Schlüssel eingeben …" : "Lanyard-Schlüssel …", #selector(askLanyard), ""))
+        let only = item("Nur Apple Music hören", #selector(toggleOnlyMusic), "")
+        only.state = onlyMusic ? .on : .off
+        menu.addItem(only)
+        if #available(macOS 13.0, *) {
+            let login = item("Beim Anmelden starten", #selector(toggleLogin), "")
+            login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+            menu.addItem(login)
+        }
+        menu.addItem(item("Neu verbinden", #selector(restart), "r"))
+        menu.addItem(item("Datenschutz-Einstellungen …", #selector(openPrivacy), ""))
+        menu.addItem(.separator())
+        menu.addItem(item("Beenden", #selector(quit), "q"))
+    }
+
+    private func info(_ text: String) -> NSMenuItem {
+        let i = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+        i.isEnabled = false
+        return i
+    }
+
+    private func item(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        i.target = self
+        return i
+    }
+
+    @objc private func openPlayer() { NSWorkspace.shared.open(PLAYER_URL) }
+    @objc private func toggleOnlyMusic() { onlyMusic.toggle(); startListening() }
+    @objc private func toggleRemote() { setRemote(!remoteOn); if remoteOn { showQR() } }
+    @objc private func restart() { startListening(); poll(force: true) }
+    @objc private func quit() { publishLive(Track(state: "off"), last: true); stopListening(); NSApp.terminate(nil) }
+
+    @objc private func toggleLogin() {
+        if #available(macOS 13.0, *) {
+            do {
+                if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Konnte den Anmeldestart nicht ändern"
+                alert.informativeText = "\(error)"
+                alert.runModal()
+            }
+        }
+    }
+
+    @objc private func openPrivacy() {
+        let pane = audioSource == "stream" ? "Privacy_ScreenCapture" : "Privacy_AudioCapture"
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(url) }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { stopListening() }
+}
+
+let app = NSApplication.shared
+let helper = Helper()
+app.delegate = helper
+app.setActivationPolicy(.accessory)
+app.run()

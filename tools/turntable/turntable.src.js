@@ -623,7 +623,7 @@ export function createTurntable(host, opts) {
     let printTurn = 0;
     async function printDisc(t) {
         const turn = ++printTurn;
-        const url = t?.art ? t.art.replace(/\/\d+x\d+bb\./, '/1200x1200bb.') : '';
+        const url = t?.art ? t.art.replace(/\/\d+x\d+bb\.\w+$/, '/1200x1200bb.webp') : '';
         try { await document.fonts?.load('600 22px Inter'); } catch { /* system font then */ }
         const img = await loadCover(url);
         if (turn !== printTurn) return false;
@@ -1035,7 +1035,7 @@ export function createTurntable(host, opts) {
             wake();
         },
         preload(t) {
-            if (t?.art) loadCover(t.art.replace(/\/\d+x\d+bb\./, '/1200x1200bb.'));
+            if (t?.art) loadCover(t.art.replace(/\/\d+x\d+bb\.\w+$/, '/1200x1200bb.webp'));
         },
     };
 }
@@ -1410,7 +1410,7 @@ export function createLogoBox(host, opts = {}) {
         if (!t?.art) return;
         const img = new Image();
         img.crossOrigin = 'anonymous';
-        img.src = t.art.replace(/\/\d+x\d+bb\./, '/120x120bb.');
+        img.src = t.art.replace(/\/\d+x\d+bb\.\w+$/, '/120x120bb.webp');
         try { await img.decode(); } catch { return; }
         if (song !== t) return;
         songImg = img;

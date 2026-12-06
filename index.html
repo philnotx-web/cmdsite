@@ -24,13 +24,16 @@
     <link rel="icon" href="icon.svg" type="image/svg+xml">
     <link rel="icon" href="icon-32.png" sizes="32x32" type="image/png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="stole.cc">
 
     <!-- pick the theme before first paint so nothing flashes: saved choice, else the system's -->
     <script>
         (function () {
             var t = null;
             try { t = localStorage.getItem('stole:theme'); } catch (e) {}
-            if (!/^(light|dark|sky)$/.test(t || '')) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            if (!/^(light|dark|sky|aurora|chrome|holo)$/.test(t || '')) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
             document.documentElement.dataset.theme = t;
         })();
     </script>
@@ -38,7 +41,6 @@
     <link rel="preload" href="fonts/inter-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="fonts/tektur-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="style.css">
-    <link rel="modulepreload" href="turntable.js">
     <script src="playlist.js" defer></script>
     <script src="app.js" defer></script>
 </head>
@@ -56,6 +58,9 @@
                 <button class="theme-pick" type="button" role="radio" data-pick="light" aria-label="Light" title="Light"><i></i></button>
                 <button class="theme-pick" type="button" role="radio" data-pick="dark" aria-label="Dark" title="Dark"><i></i></button>
                 <button class="theme-pick" type="button" role="radio" data-pick="sky" aria-label="Sky" title="Sky"><i></i></button>
+                <button class="theme-pick" type="button" role="radio" data-pick="aurora" aria-label="Aurora" title="Aurora"><i></i></button>
+                <button class="theme-pick" type="button" role="radio" data-pick="chrome" aria-label="Chrome" title="Chrome"><i></i></button>
+                <button class="theme-pick" type="button" role="radio" data-pick="holo" aria-label="Holo" title="Holo"><i></i></button>
             </div>
         </div>
     </header>
@@ -138,6 +143,16 @@
                     </div>
                 </div>
 
+                <!-- live: what's playing on the Mac right now (from Last.fm), with a button to hear it here too -->
+                <div class="live" id="live" hidden>
+                    <span class="live-dot" aria-hidden="true"></span>
+                    <span class="live-label" id="liveLabel">Listening now</span>
+                    <img class="live-art" id="liveArt" alt="" width="28" height="28">
+                    <a class="live-text" id="liveText" target="_blank" rel="noopener"><b id="liveTitle"></b><span id="liveArtist"></span></a>
+                    <span class="live-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                    <button class="live-play" type="button" id="livePlay">Listen</button>
+                </div>
+
                 <div class="deck card">
                     <img class="np-art" id="npArt" alt="" width="56" height="56">
                     <div class="np-text">
@@ -180,6 +195,14 @@
                 </div>
                 <div class="crate-tools">
                     <span class="meta" id="plMeta"></span>
+                    <div class="view-pick" role="radiogroup" aria-label="View">
+                        <button class="vp" type="button" role="radio" data-view="grid" aria-label="Grid" title="Grid">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></svg>
+                        </button>
+                        <button class="vp" type="button" role="radio" data-view="wall" aria-label="Wall" title="Wall">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.5 3 8.5v7l5.5 2Z" opacity=".55"/><rect x="9" y="4.5" width="6" height="15" rx="1.2"/><path d="M15.5 6.5 21 8.5v7l-5.5 2Z" opacity=".55"/></svg>
+                        </button>
+                    </div>
                     <label class="search">
                         <span class="sr-only">Filter songs</span>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -196,6 +219,12 @@
                     </div>
                     <div class="pl-foot">
                         <button class="btn" type="button" id="plMore" aria-controls="plWrap" aria-expanded="false">Show all songs</button>
+                    </div>
+                    <!-- the same songs as a wall of covers in 3D: drag, scroll or use the arrow keys; a click on the middle one plays it -->
+                    <div class="wall" id="wall" hidden tabindex="0" role="listbox" aria-label="Covers: drag or use the arrow keys, Enter plays">
+                        <div class="wall-stage" id="wallStage"></div>
+                        <div class="wall-info"><span class="wall-title" id="wallTitle"></span><span class="wall-artist" id="wallArtist"></span></div>
+                        <input class="wall-scrub" id="wallScrub" type="range" min="0" max="0" value="0" step="1" aria-label="Position in the wall">
                     </div>
                 </div>
 
@@ -218,7 +247,8 @@
                     <div class="term-body">
                         <p class="term-line"><span class="term-user">stole@cc</span> <span class="term-dir">~</span> <span class="term-sign">%</span> <span class="term-cmd" id="termCmd" style="--n: 14">./helix --glow</span><span class="term-int" id="termInt" hidden>^C</span><span class="term-caret term-caret-cmd" aria-hidden="true"></span></p>
                         <div class="term-screen" id="termScreen" tabindex="0" role="button" aria-label="ASCII art in the terminal. Click, or press Enter, for the next program."></div>
-                        <p class="term-line term-status" aria-hidden="true"><span><span class="term-dot"></span><span id="termState"></span><span class="term-caret"></span></span><span class="term-right"><span class="term-hint"></span><span id="termFps"></span></span></p>
+                        <div class="term-out" id="termOut" aria-live="polite"></div>
+                        <p class="term-line term-status"><label class="term-prompt" for="termInput"><span class="term-dot" aria-hidden="true"></span><span id="termState"></span><span class="term-typed" aria-hidden="true"><span id="termBefore"></span><span class="term-caret" id="termCaret"></span><span id="termAfter"></span></span><input class="term-input" id="termInput" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="Type a command; help lists them"></label><span class="term-right" aria-hidden="true"><span class="term-hint"></span><span id="termFps"></span></span></p>
                     </div>
                 </aside>
                 </div>
