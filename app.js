@@ -4,7 +4,8 @@
     const CONFIG = {
         timeZone: 'Europe/Berlin',
         discordId: '832332232982528000',
-        // Listening stats and "Recently played" read plays scrobbled from Apple Music to Last.fm.
+        // Last.fm: only a fallback for the live strip now (its API wants Pro); "Recently played"
+        // comes from the stole.cc Helper through Lanyard.
         // Free API key: https://www.last.fm/api/account/create
         lastfmUser: 'imsolost222',
         lastfmKey: 'd7d05b5352f4a3571646f0768c53a46b',
@@ -289,6 +290,7 @@
     let wall = null;       // the wall of covers (set up with the playlist below)
     let liveSync = null;   // keeps the live strip's button in step with what plays (set up below)
     let liveFromLanyard = null;  // the helper's "what plays", read with the Discord status (set up below)
+    let playedFromLanyard = null;  // the helper's "what was played", read the same way (set up below)
 
     function shuffle(list) {
         for (let i = list.length - 1; i > 0; i--) {
@@ -1150,7 +1152,7 @@
         const HELP = [
             ['help', 'this list'], ['ls', 'what is here'], ['dragon · rain …', 'run a program'], ['viz <kind>', 'terrain, ring, waves …'],
             ['play <words>', 'play a song'], ['pause · next · prev', 'the player'], ['vol <0-100>', 'the volume'], ['np', 'what plays here'],
-            ['listening', 'what Philipp hears now'], ['top', 'his top artists'], ['theme <name>', 'switch the look'], ['cat <file>', 'read a file'],
+            ['listening', 'what Philipp hears now'], ['top', 'his most played lately'], ['last <song>', 'when he last played it'], ['theme <name>', 'switch the look'], ['cat <file>', 'read a file'],
             ['open <where>', 'telegram, email …'], ['neofetch', 'this machine'], ['big · small · exit', 'the window'],
         ];
         const COMMANDS = {
@@ -1209,14 +1211,27 @@
                 print([[liveSong.now ? '● listening now: ' : 'just played: ', liveSong.now ? 'err' : 'dim'], liveSong.title, [` – ${liveSong.artist}`, 'dim']]);
                 print('the Listen button above the player plays it here', 'dim');
             },
-            async top() {
-                print('top artists this month, from Last.fm …', 'dim');
-                try {
-                    const body = await lastfm('user.gettopartists', { period: '1month', limit: 6 });
-                    const list = [].concat(body.topartists?.artist || []);
-                    const max = Math.max(1, ...list.map((a) => +a.playcount || 0));
-                    list.forEach((a, i) => print([[`${i + 1}  `, 'dim'], a.name.padEnd(20).slice(0, 20), ['█'.repeat(Math.max(1, Math.round(((+a.playcount || 0) / max) * 18))), 'acc']]));
-                } catch { print('top: Last.fm did not answer', 'err'); }
+            top() {
+                // the artists of the most songs played in the last 30 days, from the helper's history
+                const since = Date.now() - 30 * 86400e3, count = new Map();
+                for (const x of playedSongs) {
+                    if (x.at < since) break;
+                    const name = (x.artist || '').split(/,|&|\s+(?:feat|ft)\.?\s/i)[0].trim();
+                    if (name) count.set(name, (count.get(name) || 0) + 1);
+                }
+                const list = [...count].sort((a, b) => b[1] - a[1]).slice(0, 6);
+                if (!list.length) { print('top: nothing played lately (the stole.cc Helper tells this page)', 'dim'); return; }
+                print('most played artists, last 30 days', 'dim');
+                const max = list[0][1];
+                list.forEach(([name, n], i) => print([[`${i + 1}  `, 'dim'], name.padEnd(20).slice(0, 20), ['█'.repeat(Math.max(1, Math.round((n / max) * 18))), 'acc'], [` ${n}`, 'dim']]));
+            },
+            last(args) {
+                const q = args.join(' ').trim();
+                if (!q) { print('last <song or artist>: when it last played', 'dim'); return; }
+                const words = fold(q).split(/\s+/);
+                const hits = playedSongs.filter((x) => { const f = fold(`${x.title} ${x.artist} ${x.album}`); return words.every((w) => f.includes(w)); }).slice(0, 5);
+                if (!hits.length) { print(`last: “${q}” hasn’t played lately`, 'dim'); return; }
+                hits.forEach((x) => print([x.title, [` – ${x.artist}`, 'dim'], ['  ' + (songKey(x.title, x.artist) === nowPlayingKey ? 'playing now' : ago(x.at)), 'acc']]));
             },
             theme(args) {
                 const t = (args[0] || '').toLowerCase();
@@ -1487,6 +1502,7 @@
 
     function renderDiscord(d) {
         liveFromLanyard?.(d.kv || {});
+        playedFromLanyard?.(d.kv || {});
         dbox.hidden = false;
         $('#dNote').hidden = true;
         const u = d.discord_user || {};
@@ -1539,13 +1555,9 @@
     pollDiscord();
     setInterval(pollDiscord, 20000);
 
-    // ---- Last.fm: what's been on lately -----------------------------------------------------
-    // Apple Music keeps listening history to itself, so plays get scrobbled to Last.fm (a
-    // scrobbler app does that) and are read back from there. Covers and Apple Music links come
-    // from the playlist when the song is in it, otherwise from Apple's search.
+    // ---- songs elsewhere: covers and Apple Music links ---------------------------------------
+    // From the playlist when the song is in it, otherwise from Apple's search (remembered).
 
-    const stats = $('#stats');
-    const statsNote = $('#statsNote');
     const LASTFM_BLANK = '2a96cbd8b46e442fc41c2b86b821562f'; // Last.fm's grey star placeholder
     const norm = (s) => fold(s).replace(/\s*[([].*?[)\]]/g, '').replace(/\s+(feat|ft)\.?\s.*$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
     const leadArtist = (s) => norm((s || '').split(/,|&|\s+x\s+|\s+(?:feat|ft)\.?\s/i)[0]);
@@ -1604,14 +1616,14 @@
     }
 
     // a song row: cover, title, artist, and something on the right (plays, or when)
-    function songRow(item, meta) {
+    function songRow(item, meta, sub = item.artist) {
         const li = el('li', `row${item.now ? ' is-now' : ''}`);
         const art = el('span', 'row-art');
         const main = el('a', 'row-main');
         main.target = '_blank';
         main.rel = 'noopener';
         main.href = `https://music.apple.com/de/search?term=${encodeURIComponent(`${item.artist} ${item.title}`)}`;
-        main.append(el('span', 'row-title', item.title), el('span', 'row-sub', item.artist));
+        main.append(el('span', 'row-title', item.title), el('span', 'row-sub', sub));
         const m = el('span', 'row-meta');
         if (item.now) m.innerHTML = '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Now';
         else m.textContent = meta;
@@ -1632,99 +1644,10 @@
         return li;
     }
 
-    // top artists of the month: ranked, the bar shows how they compare, no numbers
-    function renderTopArtists(list) {
-        const ol = $('#topArtists');
-        ol.textContent = '';
-        const max = Math.max(1, ...list.map((a) => a.plays));
-        list.forEach((a, i) => {
-            const li = el('li', 'bar-row');
-            li.style.setProperty('--i', i);
-            const name = el('a', 'name', a.name);
-            name.href = a.url;
-            name.target = '_blank';
-            name.rel = 'noopener';
-            const bar = el('span', 'track');
-            const fill = el('span', 'fill');
-            fill.style.setProperty('--w', `${(a.plays / max) * 100}%`);
-            bar.appendChild(fill);
-            li.append(el('span', 'no', String(i + 1)), name, bar);
-            ol.appendChild(li);
-        });
-        if (!list.length) ol.appendChild(el('li', 'row-sub', 'Nothing this month yet'));
-    }
-
-    function renderTopTracks(list) {
-        const ol = $('#topTracks');
-        ol.textContent = '';
-        list.forEach((t) => ol.appendChild(songRow(t, '')));
-        if (!list.length) ol.appendChild(el('li', 'row-sub', 'Nothing this month yet'));
-    }
-
-    let recentSig = '';
-    function renderRecent(list) {
-        const sig = JSON.stringify(list.map((i) => [i.title, i.artist, i.at, i.now]));
-        if (sig === recentSig) { tickRecent(); return; }
-        recentSig = sig;
-        const ol = $('#recentList');
-        ol.textContent = '';
-        list.forEach((t) => ol.appendChild(songRow(t, '')));
-        tickRecent();
-    }
-    function tickRecent() {
-        $$('#recentList .row-meta').forEach((m) => { if (m.dataset.at) m.textContent = ago(+m.dataset.at); });
-    }
-    setInterval(tickRecent, 30000);
-
-    function statsUnavailable(why) {
-        if (!testing) { stats.hidden = true; return; }
-        stats.hidden = false;
-        statsNote.hidden = false;
-        statsNote.textContent = `${why} This note only shows while testing locally; on the live site this section stays hidden until Last.fm answers.`;
-    }
-
-    async function loadTops() {
-        try {
-            const [artists, top] = await Promise.all([
-                lastfm('user.gettopartists', { period: '1month', limit: 6 }),
-                lastfm('user.gettoptracks', { period: '1month', limit: 5 }),
-            ]);
-            renderTopArtists([].concat(artists.topartists?.artist || []).map((a) => ({ name: a.name, plays: +a.playcount || 0, url: a.url })));
-            renderTopTracks([].concat(top.toptracks?.track || []).map((t) => ({ title: t.name, artist: t.artist?.name || '', img: lastfmImg(t.image) })));
-            stats.hidden = false;
-        } catch (err) {
-            if (stats.hidden) statsUnavailable(`Last.fm couldn’t be read (${err.message}).`);
-        }
-    }
-
-    // ---- when each song was last played: the newest 1,000 plays from Last.fm ----------------
+    // ---- when each song was last played (for the deck), from the helper's history below ------
 
     const lastPlayed = new Map(); // songKey -> time in ms
     let nowPlayingKey = '';
-    let historyState = 'loading'; // loading | complete (every play read) | partial | failed
-
-    function notePlay(title, artist, at, now) {
-        const key = songKey(title, artist);
-        if (now) nowPlayingKey = key;
-        if (at > (lastPlayed.get(key) || 0)) lastPlayed.set(key, at);
-    }
-
-    async function loadHistory() {
-        try {
-            for (let page = 1; page <= 5; page++) {
-                const body = await lastfm('user.getrecenttracks', { limit: 200, page });
-                [].concat(body.recenttracks?.track || []).forEach((t) => {
-                    if (t.date?.uts) notePlay(t.name, t.artist?.['#text'] || t.artist?.name, t.date.uts * 1000, false);
-                });
-                const pages = +body.recenttracks?.['@attr']?.totalPages || 1;
-                if (page >= pages) { historyState = 'complete'; break; }
-                historyState = 'partial';
-            }
-        } catch {
-            historyState = 'failed';
-        }
-        renderPlayedInfo();
-    }
 
     // 18h, 3d, 2w: short enough for the key on the deck
     function shortAgo(ms) {
@@ -1746,45 +1669,12 @@
         let long = '';
         if (key === nowPlayingKey) { short = 'now'; long = 'Playing on Apple Music right now'; }
         else if (at) { short = shortAgo(at); long = `Last played ${ago(at)}`; }
-        else if (historyState === 'complete') { short = 'long ago'; long = 'Played a long time ago'; }
         $('#npMeta').textContent = long;
         turntable?.setInfo({ no: t.no, last: short });
     }
     setInterval(renderPlayedInfo, 60000);
 
-    async function pollRecent() {
-        if (document.hidden) return;
-        try {
-            const body = await lastfm('user.getrecenttracks', { limit: 6 });
-            const list = [].concat(body.recenttracks?.track || []).slice(0, 6).map((t) => ({
-                title: t.name || '',
-                artist: t.artist?.['#text'] || t.artist?.name || '',
-                at: t.date?.uts ? t.date.uts * 1000 : 0,
-                now: t['@attr']?.nowplaying === 'true',
-                img: lastfmImg(t.image),
-            }));
-            renderRecent(list);
-            stats.hidden = false;
-            nowPlayingKey = '';
-            list.forEach((t) => notePlay(t.title, t.artist, t.at || Date.now(), t.now));
-            renderPlayedInfo();
-        } catch { /* keep the last list up */ }
-    }
-
-    if (CONFIG.lastfmUser && CONFIG.lastfmKey) {
-        loadTops();
-        pollRecent();
-        loadHistory();
-        setInterval(pollRecent, 60000);
-    } else {
-        statsUnavailable('Last.fm isn’t connected: put a Last.fm username and API key into CONFIG at the top of app.js.');
-    }
-
-    document.addEventListener('visibilitychange', () => {
-        if (document.hidden) return;
-        pollDiscord();
-        pollRecent();
-    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) pollDiscord(); });
 
     // ---- live: what's on in Apple Music right now ------------------------------------------
     // The newest scrobble from Last.fm: while a song is "now playing", a strip above the deck says
@@ -1902,6 +1792,161 @@
         setInterval(pollLive, 30000);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) pollLive(); });
     }
+
+    // ---- recently played: from the stole.cc Helper, through Lanyard ------------------------
+    // Last.fm wants Pro even for the recent tracks now, so the helper on the Mac writes what was
+    // played next to the Discord status (see History in helper/main.swift): "recent", the newest
+    // plays, and "hist" with "hist0…", the newest 1,200 songs with when each last played. The list
+    // shows the newest; the search finds songs, artists and albums, and when they last played.
+
+    const playedEl = $('#played'), playedList = $('#playedList'), playedResults = $('#playedResults');
+    const playedQ = $('#playedQ'), playedCount = $('#playedCount');
+    const playedKey = (o) => `${fold(o.title)}\u001f${fold(o.artist)}\u001f${fold(o.album)}`;
+    let recentPlays = [], indexSongs = [], playedSongs = [];
+    let recentRaw = null, indexAt = null, inflating = false, playedSig = '';
+
+    async function inflate(b64) {
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    }
+
+    playedFromLanyard = async (kv) => {
+        if (kv.recent !== recentRaw) {
+            recentRaw = kv.recent;
+            try {
+                recentPlays = (JSON.parse(kv.recent || '{}').p || []).map(([title, artist, album, at]) => ({ title, artist, album, at: at * 1000 }));
+            } catch { recentPlays = []; }
+        }
+        let meta = null;
+        try { meta = kv.hist ? JSON.parse(kv.hist) : null; } catch { meta = null; }
+        if (meta?.n && meta.at !== indexAt && !inflating && 'DecompressionStream' in window) {
+            const pieces = Array.from({ length: meta.n }, (_, i) => kv[`hist${i}`]);
+            if (pieces.every((x) => typeof x === 'string')) {
+                inflating = true;
+                try {
+                    const ix = JSON.parse(await inflate(pieces.join('')));
+                    indexSongs = (ix.s || []).map(([title, a, l, at, plays]) => ({ title, artist: ix.a[a] || '', album: ix.l[l] || '', at: at * 1000, plays }));
+                    indexAt = meta.at;
+                } catch { /* half written: next time */ }
+                inflating = false;
+            }
+        }
+        rebuildPlayed();
+    };
+
+    function rebuildPlayed() {
+        // the index, with the newest plays over it
+        const songs = new Map();
+        for (const s of indexSongs) songs.set(playedKey(s), { ...s });
+        for (const p of recentPlays) {
+            const k = playedKey(p), s = songs.get(k);
+            if (!s) songs.set(k, { ...p, plays: 1 });
+            else if (p.at > s.at) s.at = p.at;
+        }
+        playedSongs = [...songs.values()].sort((x, y) => y.at - x.at);
+        for (const s of playedSongs) notePlay(s.title, s.artist, s.at);
+        nowPlayingKey = fromHelper?.now ? songKey(fromHelper.title, fromHelper.artist) : '';
+        renderPlayedInfo();
+        playedEl.hidden = !playedSongs.length && !fromHelper?.now;
+        playedCount.textContent = indexSongs.length ? `${playedSongs.length.toLocaleString('en')} songs` : '';
+        renderPlayedList();
+        if (playedQ.value.trim()) renderPlayedSearch();
+    }
+    function notePlay(title, artist, at) {
+        const key = songKey(title, artist);
+        if (at > (lastPlayed.get(key) || 0)) lastPlayed.set(key, at);
+    }
+
+    // the newest eight: what plays now first, then the plays (a song played twice in a row once)
+    function renderPlayedList() {
+        const list = [];
+        if (fromHelper?.now) list.push({ title: fromHelper.title, artist: fromHelper.artist, now: true });
+        const source = recentPlays.length ? recentPlays : playedSongs;
+        for (const p of source) {
+            if (list.length >= 8) break;
+            const prev = list[list.length - 1];
+            if (prev && songKey(prev.title, prev.artist) === songKey(p.title, p.artist)) continue;
+            list.push(p);
+        }
+        const sig = JSON.stringify(list.map((i) => [i.title, i.artist, i.at, i.now]));
+        if (sig === playedSig) { tickPlayed(); return; }
+        playedSig = sig;
+        playedList.textContent = '';
+        list.forEach((t, i) => { const li = songRow(t, ''); li.style.setProperty('--i', i); playedList.appendChild(li); });
+        tickPlayed();
+    }
+    function tickPlayed() {
+        $$('#played .row-meta[data-at]').forEach((m) => { m.textContent = ago(+m.dataset.at); });
+    }
+    setInterval(tickPlayed, 30000);
+
+    // ---- the search: songs, artists, albums, each with when it last played ----
+    function groupRow(kind, g) {
+        const li = el('li', `row is-${kind}`);
+        const art = el('span', 'row-art');
+        const main = el('a', 'row-main');
+        main.target = '_blank';
+        main.rel = 'noopener';
+        main.href = `https://music.apple.com/de/search?term=${encodeURIComponent(kind === 'artist' ? g.name : `${g.artist} ${g.name}`)}`;
+        main.append(el('span', 'row-title', g.name), el('span', 'row-sub', kind === 'artist' ? `${g.count} ${g.count === 1 ? 'song' : 'songs'}` : g.artist));
+        const m = el('span', 'row-meta');
+        m.dataset.at = g.at;
+        m.textContent = ago(g.at);
+        li.append(art, main, m);
+        lookUp(g.song).then((hit) => {
+            if (!hit.art) return;
+            const img = el('img');
+            img.alt = '';
+            img.decoding = 'async';
+            img.src = hit.art;
+            img.addEventListener('error', () => img.remove());
+            art.appendChild(img);
+        });
+        return li;
+    }
+    function renderPlayedSearch() {
+        const words = fold(playedQ.value).split(/\s+/).filter(Boolean);
+        const searching = words.length > 0;
+        playedList.hidden = searching;
+        playedResults.hidden = !searching;
+        if (!searching) return;
+        const hit = (text) => { const f = fold(text); return words.every((w) => f.includes(w)); };
+        const songs = playedSongs.filter((s) => hit(`${s.title} ${s.artist} ${s.album}`)).slice(0, 5);
+        const artists = new Map(), albums = new Map();
+        for (const s of playedSongs) {   // newest first: the first song of each is its newest
+            // "Bladee, Ecco2k": a song for each of them
+            const names = s.artist.split(/\s*(?:,|&|\s+x\s+|\s+(?:feat|ft)\.?\s)\s*/i).filter(Boolean);
+            for (const name of names) {
+                const a = fold(name);
+                if (!artists.has(a)) artists.set(a, { name, at: s.at, count: 0, song: s });
+                artists.get(a).count++;
+            }
+            if (s.album) {
+                const k = `${fold(s.album)}\u001f${fold(names[0] || '')}`;
+                if (!albums.has(k)) albums.set(k, { name: s.album, artist: s.artist, at: s.at, song: s });
+            }
+        }
+        const foundArtists = [...artists.values()].filter((g) => hit(g.name)).slice(0, 5);
+        const foundAlbums = [...albums.values()].filter((g) => hit(`${g.name} ${g.artist}`)).slice(0, 5);
+        playedResults.textContent = '';
+        const column = (title, rows) => {
+            if (!rows.length) return;
+            const col = el('section', 'played-col');
+            col.append(el('h3', '', title));
+            const ol = el('ol', 'rows');
+            rows.forEach((r) => ol.appendChild(r));
+            col.append(ol);
+            playedResults.append(col);
+        };
+        column('Songs', songs.map((s) => songRow(s, '', s.album ? `${s.artist} · ${s.album}` : s.artist)));
+        column('Artists', foundArtists.map((g) => groupRow('artist', g)));
+        column('Albums', foundAlbums.map((g) => groupRow('album', g)));
+        if (!playedResults.children.length) playedResults.append(el('p', 'played-none', `Nothing played lately matches “${playedQ.value.trim()}”`));
+        tickPlayed();
+    }
+    let searchTimer = 0;
+    playedQ.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderPlayedSearch, 140); });
+    playedQ.addEventListener('keydown', (e) => { if (e.key === 'Escape' && playedQ.value) { e.stopPropagation(); playedQ.value = ''; renderPlayedSearch(); } });
 
     // ---- installable: a service worker that asks the network first (see sw.js) -------------
     if ('serviceWorker' in navigator && location.protocol === 'https:') {

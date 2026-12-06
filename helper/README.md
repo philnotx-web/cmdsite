@@ -17,6 +17,11 @@ Two more things the app can do, each switched on in its menu:
 - **Phone as remote** ("Handy als Fernbedienung"). The app serves a remote for the phone on the home network, at a secret address that it shows as a QR code (in the menu and in the player's settings). The phone gets the cover, title, progress, skip, pause and volume buttons, and control of what the screen shows: visualizer, lyrics, colours and drops. It never gets the sound. The phone has to be on the same Wi-Fi; the remote listens on port `47322`.
 - **Live on stole.cc** ("Live auf stole.cc zeigen"). The app writes what's playing to [Lanyard](https://github.com/Phineas/lanyard), which already shows your Discord status on stole.cc. The homepage then shows it in the live strip above the deck.
   - To get a Lanyard key, ask the Lanyard bot on Discord with `.apikey`. Enter it in the menu under "Lanyard-Schlüssel"; the app keeps it in the keychain.
+  - With it, the app also publishes what was played, for **Recently played** on the homepage (with search). Last.fm needs Pro even for recent tracks now, so this history comes from the Mac instead. It combines two sources:
+    - Apple Music's own "played date" of every song in the library. The app reads it at the start and every half hour, so plays on the iPhone count once iCloud brings them over.
+    - Every song the app hears playing for 30 seconds (or half the song, if shorter), including songs that aren't in the library.
+  - It writes three Lanyard values: `recent` (the newest 30 plays), `hist` and `hist0…` (the newest 1,200 songs with when each last played, compressed). The app keeps its own copy in `~/Library/Application Support/stole.cc Helper/history.json`.
+  - Switch it off in the menu with **„Zuletzt gehört“ auf stole.cc**. That also takes the values off Lanyard.
 
 ## Install
 
@@ -30,7 +35,8 @@ Two more things the app can do, each switched on in its menu:
 The menu shows whether sound arrives, what Music plays and how many pages are connected. It also has these options:
 
 - **Handy als Fernbedienung** and **QR-Code fürs Handy:** the phone remote.
-- **Live auf stole.cc zeigen** and **Lanyard-Schlüssel:** what plays, on the homepage.
+- **Live auf stole.cc zeigen** and **Lanyard-Schlüssel:** what plays and what was played, on the homepage.
+- **„Zuletzt gehört“ auf stole.cc:** the Recently played history (on by default once Live is on).
 - **Nur Apple Music hören:** listen only to Music, not to other apps.
 - **Beim Anmelden starten:** start the app at login.
 - **Datenschutz-Einstellungen:** a shortcut to the permissions.
