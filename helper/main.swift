@@ -132,7 +132,7 @@ final class TapSource {
     func start(onlyPID: pid_t?) throws {
         let desc: CATapDescription
         if let pid = onlyPID, let process = audioProcess(of: pid) {
-            desc = CATapDescription(stereoMixdownOfProcesses: [NSNumber(value: process)])
+            desc = CATapDescription(stereoMixdownOfProcesses: [process])
         } else {
             desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
         }
