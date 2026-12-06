@@ -29,7 +29,7 @@ export function create() {
             ctx.fillRect(0, 0, w, h);
 
             // the cover, round, turning
-            const art = g.audio?.track?.art?.replace(/\/\d+x\d+bb\./, '/300x300bb.') || '';
+            const art = g.audio?.track?.art?.replace(/\/\d+x\d+bb\.\w+$/, '/300x300bb.webp') || '';
             if (art !== imgUrl) {
                 imgUrl = art; img = null;
                 if (art) { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => { if (imgUrl === art) img = im; }; im.src = art; }

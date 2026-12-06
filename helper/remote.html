@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <!-- The phone remote for stole.cc/player. The stole.cc Helper serves this page on the home
+         network (at /r/<secret>) and talks to it over a WebSocket on the same address: what Apple
+         Music plays, the buttons, the volume, and what the player page on the Mac's screen shows. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+    <meta name="theme-color" content="#0b0c10">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="stole remote">
+    <title>stole.cc remote</title>
+    <style>
+        :root {
+            --ink: #f1f1ef; --ink-2: rgba(241, 241, 239, .66); --ink-3: rgba(241, 241, 239, .42);
+            --line: rgba(255, 255, 255, .1); --glass: rgba(255, 255, 255, .07);
+            --c1: #7c4dff; --c3: #40e0ff;
+            --out: cubic-bezier(.22, 1, .36, 1);
+            color-scheme: dark;
+        }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        html, body { margin: 0; min-height: 100%; background: #0b0c10; color: var(--ink); }
+        body {
+            font: 400 15px/1.45 -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
+            -webkit-font-smoothing: antialiased;
+            padding: max(16px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+            overflow-x: hidden;
+            user-select: none; -webkit-user-select: none;
+        }
+        button { font: inherit; color: inherit; }
+        .bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; }
+        .bg img { position: absolute; inset: -30%; width: 160%; height: 160%; object-fit: cover; filter: blur(70px) saturate(1.6); opacity: 0; transition: opacity 1.2s var(--out); }
+        .bg img.on { opacity: .34; }
+        .bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(11, 12, 16, .25), rgba(11, 12, 16, .85) 70%); }
+
+        header { display: flex; align-items: center; justify-content: space-between; height: 36px; }
+        .mark { font-weight: 650; letter-spacing: -.02em; }
+        .mark span { margin-left: 5px; font-weight: 400; color: var(--ink-3); }
+        .conn { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ink-2); }
+        .conn i { width: 7px; height: 7px; border-radius: 50%; background: #f0b232; box-shadow: 0 0 10px #f0b232; }
+        .conn.on i { background: #3ddc84; box-shadow: 0 0 10px #3ddc84; }
+
+        .cover { position: relative; width: min(100%, 420px); aspect-ratio: 1; margin: 18px auto 0; border-radius: 20px; overflow: hidden; background: rgba(255, 255, 255, .06); box-shadow: 0 30px 60px -24px rgba(0, 0, 0, .8), inset 0 0 0 1px rgba(255, 255, 255, .08); transition: transform .35s var(--out); }
+        .cover.paused { transform: scale(.93); }
+        .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .7s var(--out); }
+        .cover img.on { opacity: 1; }
+        .cover svg { position: absolute; inset: 35%; fill: rgba(255, 255, 255, .16); }
+
+        .song { margin: 22px auto 0; max-width: 420px; }
+        .title { font-size: 24px; font-weight: 700; letter-spacing: -.025em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .sub { margin-top: 4px; font-size: 15px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .prog { margin-top: 18px; }
+        .bar { position: relative; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .14); overflow: hidden; }
+        .bar b { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, var(--c1), var(--c3)); border-radius: inherit; }
+        .times { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+        .ctrls { display: flex; align-items: center; justify-content: center; gap: 26px; margin: 18px auto 0; }
+        .cb { display: grid; place-items: center; width: 64px; height: 64px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; transition: transform .14s var(--out), background .2s; }
+        .cb:active { transform: scale(.88); background: rgba(255, 255, 255, .08); }
+        .cb svg { width: 34px; height: 34px; fill: currentColor; grid-area: 1 / 1; transition: opacity .16s, transform .24s var(--out); }
+        .cb.main { width: 82px; height: 82px; background: var(--ink); color: #0b0c10; box-shadow: 0 14px 34px -12px rgba(0, 0, 0, .7); }
+        .cb.main svg { width: 38px; height: 38px; }
+        .cb .pause { opacity: 0; transform: scale(.6); }
+        .playing .cb .pause { opacity: 1; transform: none; }
+        .playing .cb .play { opacity: 0; transform: scale(.6); }
+
+        .vol { display: flex; align-items: center; gap: 12px; max-width: 420px; margin: 22px auto 0; color: var(--ink-3); }
+        .vol svg { width: 20px; height: 20px; fill: currentColor; flex: none; }
+        input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; height: 28px; background: transparent; }
+        input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: linear-gradient(90deg, var(--ink) var(--p, 50%), rgba(255, 255, 255, .16) var(--p, 50%)); }
+        input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -9px; border-radius: 50%; background: var(--ink); box-shadow: 0 2px 8px rgba(0, 0, 0, .4); }
+        input[type="range"]::-moz-range-track { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .16); }
+        input[type="range"]::-moz-range-progress { height: 4px; border-radius: 4px; background: var(--ink); }
+        input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--ink); }
+
+        section.screen { max-width: 420px; margin: 30px auto 0; padding: 18px; border-radius: 20px; background: rgba(18, 19, 24, .6); box-shadow: inset 0 0 0 1px var(--line); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+        .screen h2 { margin: 0 0 12px; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+        .screen.off .needs { opacity: .35; pointer-events: none; }
+        .screen .note { margin: 0 0 12px; font-size: 13px; color: var(--ink-2); }
+        .screen:not(.off) .note { display: none; }
+        .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+        .chip { height: 38px; padding: 0 15px; border: 0; border-radius: 999px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-2); font-size: 14px; cursor: pointer; transition: background .2s, color .2s, transform .14s var(--out); }
+        .chip:active { transform: scale(.94); }
+        .chip[aria-pressed="true"] { background: var(--ink); color: #0b0c10; box-shadow: none; }
+        .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 14px; color: var(--ink-2); }
+        .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); }
+        .seg button { height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--ink-3); font-size: 13px; cursor: pointer; }
+        .seg button[aria-pressed="true"] { background: rgba(255, 255, 255, .14); color: var(--ink); }
+        .toggle { position: relative; width: 50px; height: 30px; padding: 0; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .16); cursor: pointer; transition: background .2s; }
+        .toggle::after { content: ''; position: absolute; left: 3px; top: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .25s var(--out); }
+        .toggle[aria-pressed="true"] { background: #3ddc84; }
+        .toggle[aria-pressed="true"]::after { transform: translateX(20px); }
+        footer { max-width: 420px; margin: 24px auto 0; text-align: center; font-size: 12px; color: var(--ink-3); }
+    </style>
+</head>
+<body>
+    <div class="bg" aria-hidden="true"><img id="bgA" alt=""><img id="bgB" alt=""></div>
+    <header>
+        <span class="mark">stole.cc<span>remote</span></span>
+        <span class="conn" id="conn"><i></i><span id="connText">Connecting …</span></span>
+    </header>
+
+    <div class="cover" id="cover"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17.5a2.5 2.5 0 1 1-2-2.45V6.6l11-2.2v10.1a2.5 2.5 0 1 1-2-2.45V7.6l-7 1.4Z"/></svg><img id="artA" alt=""><img id="artB" alt=""></div>
+
+    <div class="song">
+        <div class="title" id="title">Nothing playing</div>
+        <div class="sub" id="sub">Apple Music on your Mac</div>
+        <div class="prog"><div class="bar"><b id="bar"></b></div><div class="times"><span id="tCur">0:00</span><span id="tDur">0:00</span></div></div>
+    </div>
+
+    <div class="ctrls" id="ctrls">
+        <button class="cb" type="button" data-cmd="previous" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5.9v12.2a.9.9 0 0 1-1.4.8L9.6 12.8a1 1 0 0 1 0-1.6l9-6.1a.9.9 0 0 1 1.4.8Z"/></svg></button>
+        <button class="cb main" type="button" data-cmd="playpause" aria-label="Play or pause">
+            <svg class="play" viewBox="0 0 24 24"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.9l10.2-6.4a1 1 0 0 0 0-1.8L9.5 4.7A1 1 0 0 0 8 5.6Z"/></svg>
+            <svg class="pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+        </button>
+        <button class="cb" type="button" data-cmd="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5.9v12.2a.9.9 0 0 0 1.4.8l9-6.1a1 1 0 0 0 0-1.6l-9-6.1A.9.9 0 0 0 4 5.9Z"/></svg></button>
+    </div>
+
+    <label class="vol">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/></svg>
+        <input type="range" id="vol" min="0" max="100" value="50" aria-label="Volume">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </label>
+
+    <section class="screen off" id="screen">
+        <h2>On the screen</h2>
+        <p class="note">Open stole.cc/player on the Mac's screen, and this controls what it shows.</p>
+        <div class="needs">
+            <div class="chips" id="styles"></div>
+            <div class="row"><span>Lyrics</span><button class="toggle" type="button" id="lyrics" aria-pressed="false" aria-label="Lyrics"></button></div>
+            <div class="row"><span>Song info</span><button class="toggle" type="button" id="info" aria-pressed="true" aria-label="Song info"></button></div>
+            <div class="row"><span>Colours</span><span class="seg" id="colours"></span></div>
+            <div class="row"><span>On drops</span><span class="seg" id="drops"></span></div>
+        </div>
+    </section>
+    <footer>Keep this on the same Wi-Fi as the Mac. Add it to your home screen for one tap.</footer>
+
+    <script>
+        (() => {
+            const $ = (s) => document.querySelector(s);
+            const STYLES = [['terrain', 'terrain'], ['ring', 'ring'], ['waves', 'waves'], ['orb', 'orb'], ['bars', 'bars'], ['viz', 'ascii']];
+            const COLOURS = [['cover', 'Cover'], ['flip', 'Flipped'], ['mono', 'Mono']];
+            const DROPS = [['off', 'Off'], ['flash', 'Flash'], ['switch', 'Switch']];
+            const fmt = (s) => (Number.isFinite(s) && s >= 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
+            const buzz = () => navigator.vibrate?.(8);
+            let ws = null, track = { state: 'off' }, at = performance.now(), page = null, artUrl = '', flip = false, dragging = false;
+
+            // ---- talking to the helper: the same address this page came from ----
+            const base = location.pathname.replace(/\/+$/, '');
+            function connect() {
+                ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${base}/ws`);
+                ws.onopen = () => { $('#conn').classList.add('on'); $('#connText').textContent = 'Connected'; };
+                ws.onclose = () => { $('#conn').classList.remove('on'); $('#connText').textContent = 'Reconnecting …'; setTimeout(connect, 1500); };
+                ws.onmessage = (e) => {
+                    let m; try { m = JSON.parse(e.data); } catch { return; }
+                    if (m.type === 'hello') { if (m.music) setTrack(m.music); if (m.art) setArt(m.art.data); setPage(m.page); }
+                    else if (m.type === 'track') setTrack(m);
+                    else if (m.type === 'art') setArt(m.data);
+                    else if (m.type === 'page') setPage(m.connected === false ? null : m);
+                };
+            }
+            const send = (cmd, value) => { if (ws?.readyState === 1) ws.send(JSON.stringify(value === undefined ? { cmd } : { cmd, value })); };
+
+            // ---- the song ----
+            function setTrack(m) {
+                track = m; at = performance.now();
+                const on = m.state === 'playing' || m.state === 'paused';
+                $('#title').textContent = on ? m.title : m.state === 'denied' ? 'Allow the helper to control Music' : 'Nothing playing';
+                $('#sub').textContent = on ? [m.artist, m.album].filter(Boolean).join(' · ') : 'Apple Music on your Mac';
+                $('#ctrls').classList.toggle('playing', m.state === 'playing');
+                $('#cover').classList.toggle('paused', m.state !== 'playing');
+                if (Number.isFinite(m.volume) && !dragging) { vol.value = m.volume; paint(); }
+                if (!on) setArt(null);
+            }
+            function setArt(data) {
+                if ((data || '') === artUrl) return;
+                artUrl = data || '';
+                flip = !flip;
+                const [inImg, outImg] = flip ? [$('#artA'), $('#artB')] : [$('#artB'), $('#artA')];
+                const [inBg, outBg] = flip ? [$('#bgA'), $('#bgB')] : [$('#bgB'), $('#bgA')];
+                if (!artUrl) { for (const el of [inImg, outImg, inBg, outBg]) el.classList.remove('on'); return; }
+                inImg.onload = () => { inImg.classList.add('on'); outImg.classList.remove('on'); colours(inImg); };
+                inBg.onload = () => { inBg.classList.add('on'); outBg.classList.remove('on'); };
+                inImg.src = artUrl; inBg.src = artUrl;
+            }
+            // the progress bar takes the cover's two strongest colours
+            function colours(img) {
+                try {
+                    const c = document.createElement('canvas'); c.width = c.height = 24;
+                    const x = c.getContext('2d'); x.drawImage(img, 0, 0, 24, 24);
+                    const d = x.getImageData(0, 0, 24, 24).data;
+                    let best = [[0, 0, 0, -1], [0, 0, 0, -1]];
+                    for (let i = 0; i < d.length; i += 4) {
+                        const r = d[i], g = d[i + 1], b = d[i + 2], max = Math.max(r, g, b), min = Math.min(r, g, b), s = max - min;
+                        if (s > best[0][3]) best = [[r, g, b, s], best[0]]; else if (s > best[1][3]) best[1] = [r, g, b, s];
+                    }
+                    const css = (p) => `rgb(${p[0]},${p[1]},${p[2]})`;
+                    document.documentElement.style.setProperty('--c1', css(best[1]));
+                    document.documentElement.style.setProperty('--c3', css(best[0]));
+                } catch { /* fine without */ }
+            }
+            function tick() {
+                const p = (track.position || 0) + (track.state === 'playing' ? (performance.now() - at) / 1000 : 0);
+                const d = track.duration || 0;
+                $('#tCur').textContent = fmt(Math.min(p, d || p));
+                $('#tDur').textContent = fmt(d);
+                $('#bar').style.width = d ? `${Math.min(100, (p / d) * 100)}%` : '0';
+                requestAnimationFrame(tick);
+            }
+            requestAnimationFrame(tick);
+
+            // ---- the buttons ----
+            document.querySelectorAll('[data-cmd]').forEach((b) => b.addEventListener('click', () => {
+                buzz();
+                send(b.dataset.cmd);
+                if (b.dataset.cmd === 'playpause' && (track.state === 'playing' || track.state === 'paused')) {
+                    track.position = (track.position || 0) + (track.state === 'playing' ? (performance.now() - at) / 1000 : 0); at = performance.now();
+                    setTrack({ ...track, state: track.state === 'playing' ? 'paused' : 'playing' });
+                }
+            }));
+            const vol = $('#vol');
+            const paint = () => vol.style.setProperty('--p', `${vol.value}%`);
+            let volTimer = 0;
+            vol.addEventListener('input', () => { dragging = true; paint(); clearTimeout(volTimer); volTimer = setTimeout(() => send('volume', +vol.value), 60); });
+            vol.addEventListener('change', () => { send('volume', +vol.value); setTimeout(() => { dragging = false; }, 1500); });
+            paint();
+
+            // ---- what the screen shows ----
+            const chips = $('#styles');
+            for (const [s, label] of STYLES) {
+                const b = document.createElement('button');
+                b.type = 'button'; b.className = 'chip'; b.dataset.style = s; b.textContent = label;
+                b.addEventListener('click', () => { buzz(); send('style', s); setPage({ ...(page || {}), style: s }); });
+                chips.appendChild(b);
+            }
+            function seg(el, list, key) {
+                for (const [v, label] of list) {
+                    const b = document.createElement('button');
+                    b.type = 'button'; b.dataset.v = v; b.textContent = label;
+                    b.addEventListener('click', () => { buzz(); send(key, v); setPage({ ...(page || {}), [key]: v }); });
+                    el.appendChild(b);
+                }
+            }
+            seg($('#colours'), COLOURS, 'colours');
+            seg($('#drops'), DROPS, 'drops');
+            $('#lyrics').addEventListener('click', () => { buzz(); const v = !(page?.lyrics); send('lyrics', v); setPage({ ...(page || {}), lyrics: v }); });
+            $('#info').addEventListener('click', () => { buzz(); const v = !(page?.info ?? true); send('info', v); setPage({ ...(page || {}), info: v }); });
+            function setPage(p) {
+                page = p;
+                $('#screen').classList.toggle('off', !p);
+                if (!p) return;
+                for (const b of chips.children) b.setAttribute('aria-pressed', String(b.dataset.style === p.style));
+                $('#lyrics').setAttribute('aria-pressed', String(!!p.lyrics));
+                $('#info').setAttribute('aria-pressed', String(p.info !== false));
+                for (const b of $('#colours').children) b.setAttribute('aria-pressed', String(b.dataset.v === p.colours));
+                for (const b of $('#drops').children) b.setAttribute('aria-pressed', String(b.dataset.v === p.drops));
+            }
+
+            connect();
+        })();
+    </script>
+</body>
+</html>

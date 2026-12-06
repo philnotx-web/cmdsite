@@ -44,8 +44,8 @@
         if (text !== undefined) e.textContent = text;
         return e;
     };
-    // Apple's artwork URLs take any size: …/512x512bb.jpg
-    const coverUrl = (t, px) => (t?.art ? t.art.replace(/\/\d+x\d+bb\./, `/${px}x${px}bb.`) : '');
+    // Apple's artwork URLs take any size and format: …/512x512bb.jpg → …/300x300bb.webp (less than half the bytes)
+    const coverUrl = (t, px, type = 'webp') => (t?.art ? t.art.replace(/\/\d+x\d+bb\.\w+$/, `/${px}x${px}bb.${type}`) : '');
 
     const toastEl = $('#toast');
     let toastTimer = 0;
@@ -70,11 +70,12 @@
 
     // ---- theme ---------------------------------------------------------------------
 
-    const THEMES = ['light', 'dark', 'sky'];
+    const THEMES = ['light', 'dark', 'sky', 'aurora', 'chrome', 'holo'];
     const systemDark = matchMedia('(prefers-color-scheme: dark)');
     const themeColor = $('meta[name="theme-color"]');
     let turntable = null;
     let miniEq = null;  // the little equalizer at the top left
+    let backdrop = null;  // the moving backdrop of the aurora, chrome and holo themes (bg.js)
 
     function applyTheme(t, save) {
         root.dataset.theme = t;
@@ -83,6 +84,7 @@
         themeColor.content = getComputedStyle(root).getPropertyValue('--bg').trim();
         turntable?.setTheme(readTurntableColors());
         miniEq?.theme();
+        backdrop?.theme(t);
     }
     function readTurntableColors() {
         const cs = getComputedStyle(root);
@@ -90,7 +92,7 @@
         return {
             body: v('--tt-body'), mat: v('--tt-mat'), trim: v('--tt-trim'), accent: v('--accent'), arm: v('--tt-arm'),
             ink: v('--ink-3'), inkStrong: v('--ink-2'), metal: parseFloat(v('--tt-metal')), rough: parseFloat(v('--tt-rough')),
-            dark: root.dataset.theme === 'dark',
+            dark: cs.colorScheme === 'dark' || cs.getPropertyValue('color-scheme').trim() === 'dark',
         };
     }
     // a new theme opens as a circle from where it was picked (or the middle, from the keyboard)
@@ -284,6 +286,9 @@
     let queue = [];
     let current = null;
     let errorStreak = 0;
+    let wall = null;       // the wall of covers (set up with the playlist below)
+    let liveSync = null;   // keeps the live strip's button in step with what plays (set up below)
+    let liveFromLanyard = null;  // the helper's "what plays", read with the Discord status (set up below)
 
     function shuffle(list) {
         for (let i = list.length - 1; i > 0; i--) {
@@ -312,6 +317,8 @@
         if (art) flatLabel.src = coverUrl(t, 300);
         renderPlayedInfo();
         plRows.forEach((r) => r.classList.toggle('is-current', r._track === t));
+        wall?.mark();
+        liveSync?.();
         // the title and artist slide in fresh for each song
         const npText = $('.np-text');
         npText.classList.remove('is-new');
@@ -322,7 +329,7 @@
                 title: t.title,
                 artist: t.artist,
                 album: PLAYLIST.name,
-                artwork: t.art ? [{ src: coverUrl(t, 512), sizes: '512x512', type: 'image/jpeg' }] : [],
+                artwork: t.art ? [{ src: coverUrl(t, 512, 'jpg'), sizes: '512x512', type: 'image/jpeg' }] : [],
             });
         }
     }
@@ -425,7 +432,7 @@
         art.width = art.height = 300;
         art.loading = 'lazy';
         art.decoding = 'async';
-        if (t.art) art.src = coverUrl(t, 300);
+        if (t.art) { art.src = coverUrl(t, 300); art.srcset = `${coverUrl(t, 300)} 1x, ${coverUrl(t, 600)} 2x`; }
         if (t.bg) cover.style.background = t.bg;
         cover.append(art, el('span', 'song-play'));
         const text = el('span', 'song-text');
@@ -451,7 +458,7 @@
     const crate = plWrap.closest('.crate');
     function measureFold() {
         const first = plList.firstElementChild;
-        if (!first) return;
+        if (!first || !first.offsetHeight) return;  // the grid is hidden (the wall is showing): keep the last measure
         const gap = parseFloat(getComputedStyle(plList).rowGap) || 0;
         // set on the whole section: the terminal beside the grid is as tall as the folded grid
         crate.style.setProperty('--fold', `${Math.round(first.offsetHeight * 2.6 + gap * 2)}px`);
@@ -496,6 +503,162 @@
         plMore.hidden = !!whole;
     });
 
+    // ---- the wall: the same songs as covers in 3D ---------------------------------------------
+    // A row of covers in perspective, the one in the middle facing you: drag it, swipe it, use the
+    // arrow keys or the slider; a click on a side cover brings it to the middle, a click on the
+    // middle one plays it. It shows the songs the filter lets through, and marks the one playing.
+    // Only the covers near the middle are on the page at once.
+
+    wall = (() => {
+        const box = $('#wall'), stage = $('#wallStage'), scrub = $('#wallScrub'), main = $('.crate-main');
+        const info = $('.wall-info'), wTitle = $('#wallTitle'), wArtist = $('#wallArtist');
+        const R = 8;
+        let items = [], pos = 0, target = 0, raf = 0, last = 0, center = -1, drag = null, wheel = 0, on = false;
+        const slots = Array.from({ length: R * 2 + 1 }, () => {
+            const b = el('button', 'wall-item');
+            b.type = 'button';
+            b.tabIndex = -1;
+            const img = el('img');
+            img.alt = '';
+            img.decoding = 'async';
+            img.draggable = false;
+            b.appendChild(img);
+            stage.appendChild(b);
+            b._i = -1;
+            return b;
+        });
+        const coverPx = () => parseFloat(getComputedStyle(box).getPropertyValue('--cover')) || 260;
+        function layout() {
+            const base = Math.round(pos), cover = coverPx();
+            const gap = cover * 0.66, side = cover * 0.26;
+            slots.forEach((b, k) => {
+                const i = base + k - R;
+                if (i < 0 || i >= items.length) { b.style.visibility = 'hidden'; b._i = -1; return; }
+                const t = items[i], d = i - pos, a = Math.abs(d), sgn = Math.sign(d);
+                const big = a < 1.6;
+                if (b._i !== i || b._big !== big) {
+                    b._i = i; b._big = big;
+                    b.firstChild.src = coverUrl(t, big ? 600 : 300);
+                    b.setAttribute('aria-label', `${t.title} by ${t.artist}`);
+                }
+                const x = a < 1 ? d * gap : sgn * (gap + (a - 1) * side);
+                const rot = -Math.max(-1, Math.min(1, d)) * 58;
+                const z = -Math.min(a, 1) * 250 - Math.max(0, a - 1) * 46;
+                b.style.visibility = '';
+                b.style.transform = `translate3d(${x.toFixed(1)}px, 0, ${z.toFixed(1)}px) rotateY(${rot.toFixed(2)}deg)`;
+                b.style.zIndex = String(1000 - Math.round(a * 10));
+                b.style.opacity = a > R - 1.5 ? String(Math.max(0, (R - a) / 1.5).toFixed(2)) : '1';
+                b.style.setProperty('--shade', (Math.min(1, a) * 0.4).toFixed(2));
+                b.classList.toggle('is-center', a < 0.5);
+                b.classList.toggle('is-current', t === current);
+            });
+            const ci = Math.max(0, Math.min(items.length - 1, Math.round(pos)));
+            if (items[ci] && ci !== center) {
+                center = ci;
+                wTitle.textContent = items[ci].title;
+                wArtist.textContent = items[ci].artist;
+                info.classList.remove('is-new'); void info.offsetWidth; info.classList.add('is-new');
+                scrub.value = String(ci);
+                box.setAttribute('aria-activedescendant', '');
+                box.setAttribute('aria-label', `Covers: ${items[ci].title} by ${items[ci].artist} (${ci + 1} of ${items.length}). Arrow keys move, Enter plays.`);
+            }
+            if (!items.length) { wTitle.textContent = 'No songs match'; wArtist.textContent = ''; }
+        }
+        function frame(ts) {
+            raf = 0;
+            const dt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016);
+            last = ts;
+            if (!drag) pos += (target - pos) * (1 - Math.exp(-dt * (reduceMotion.matches ? 80 : 9)));
+            layout();
+            if (drag || Math.abs(target - pos) > 0.002) raf = requestAnimationFrame(frame);
+            else { pos = target; layout(); last = 0; }
+        }
+        const kick = () => { if (!raf && on) raf = requestAnimationFrame(frame); };
+        const go = (i) => { target = Math.max(0, Math.min(items.length - 1, Math.round(i))); kick(); };
+        function build() {
+            items = plRows.filter((c) => !c.parentElement.hidden).map((c) => c._track);
+            scrub.max = String(Math.max(0, items.length - 1));
+            target = Math.max(0, Math.min(items.length - 1, target));
+            pos = Math.max(0, Math.min(Math.max(0, items.length - 1), pos));
+            center = -1;
+            for (const b of slots) b._i = -1;
+            layout();
+        }
+        // drag (with a fling) and click; the pointer is only captured once it really drags
+        box.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 || e.target === scrub) return;
+            drag = { x: e.clientX, from: pos, v: 0, t: performance.now(), moved: false, id: e.pointerId, last: pos };
+            kick();
+        });
+        box.addEventListener('pointermove', (e) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            const dx = e.clientX - drag.x;
+            if (!drag.moved && Math.abs(dx) > 5) { drag.moved = true; box.setPointerCapture(e.pointerId); box.classList.add('is-dragging'); }
+            if (!drag.moved) return;
+            const np = Math.max(-0.45, Math.min(items.length - 0.55, drag.from - dx / (coverPx() * 0.42)));
+            const now = performance.now();
+            drag.v = ((np - drag.last) / Math.max(1, now - drag.t)) * 1000;
+            drag.t = now; drag.last = np;
+            pos = np;
+        });
+        const end = (e) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            const d = drag;
+            drag = null;
+            box.classList.remove('is-dragging');
+            if (d.moved) { go(pos + Math.max(-6, Math.min(6, d.v * 0.16))); return; }
+            const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.wall-item');
+            if (!hit || hit._i < 0) { kick(); return; }
+            if (Math.abs(hit._i - pos) < 0.5) playTrack(items[hit._i]); else go(hit._i);
+        };
+        box.addEventListener('pointerup', end);
+        box.addEventListener('pointercancel', (e) => { if (drag && e.pointerId === drag.id) { drag = null; box.classList.remove('is-dragging'); go(pos); } });
+        // a sideways swipe on a trackpad moves it; the page still scrolls up and down
+        box.addEventListener('wheel', (e) => {
+            if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+            e.preventDefault();
+            wheel += e.deltaX;
+            if (Math.abs(wheel) > 40) { go(target + Math.sign(wheel)); wheel = 0; }
+        }, { passive: false });
+        box.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); go(target + (e.key === 'ArrowRight' ? 1 : -1)); }
+            else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); go(e.key === 'Home' ? 0 : items.length - 1); }
+            else if (e.key === 'Enter' && items[Math.round(pos)]) { e.preventDefault(); playTrack(items[Math.round(pos)]); }
+        });
+        scrub.addEventListener('input', () => go(+scrub.value));
+        addEventListener('resize', () => { if (on) layout(); });
+        return {
+            show(yes) {
+                on = yes;
+                box.hidden = !yes;
+                main.classList.toggle('is-wall', yes);
+                if (!yes) return;
+                build();
+                // start at the song that's on
+                const at = items.indexOf(current);
+                if (at >= 0) { target = at; pos = Math.max(0, at - 3); }
+                kick();
+            },
+            refresh() { if (on) { build(); kick(); } },
+            mark() {
+                if (!on) return;
+                layout();
+                const at = items.indexOf(current);
+                if (at >= 0 && Math.abs(at - target) > 0) go(at);
+            },
+        };
+    })();
+    $('#plFilter').addEventListener('input', () => wall.refresh());
+
+    // grid or wall: the choice is kept
+    function setView(v, save = true) {
+        $$('.vp').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.view === v)));
+        wall.show(v === 'wall');
+        if (save) store.set('stole:view', v);
+    }
+    $$('.vp').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+    setView(store.get('stole:view') === 'wall' ? 'wall' : 'grid', false);
+
     // ---- the turntable ---------------------------------------------------------------
     // turntable.js is the 3D record player (three.js, bundled). Without WebGL, or if it fails
     // to load, the flat record stays and still plays and pauses on a tap.
@@ -503,9 +666,25 @@
     const ttHost = $('#tt');
     flatRecord.addEventListener('click', toggle);
 
-    const deckModule = import('./turntable.js');
+    // the 3D deck is the heaviest file here (three.js): it loads once the page has shown itself and the
+    // browser has a quiet moment, so the words and the playlist come first; the flat record stands in
+    const deckModule = new Promise((ok) => (document.readyState === 'complete' ? ok() : addEventListener('load', ok, { once: true })))
+        .then(() => new Promise((ok) => (window.requestIdleCallback ? requestIdleCallback(ok, { timeout: 900 }) : setTimeout(ok, 200))))
+        .then(() => import('./turntable.js'));
 
     // the little equalizer at the top left: the music while it plays, the name in characters when it doesn't
+    // the backdrop is loaded only for a theme that has one, and kept once it is
+    const wantBackdrop = (t) => {
+        if (backdrop || !['aurora', 'chrome', 'holo'].includes(t)) return;
+        backdrop = { theme() {} };  // a stand-in until the module is here
+        import('./bg.js').then(({ createBackdrop }) => {
+            backdrop = createBackdrop({ audio: termAudio, reduceMotion });
+            backdrop.theme(root.dataset.theme);
+        }).catch(() => { backdrop = null; });
+    };
+    wantBackdrop(root.dataset.theme);
+    new MutationObserver(() => wantBackdrop(root.dataset.theme)).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+
     import('./mini-eq.js')
         .then(({ createMiniEq }) => { miniEq = createMiniEq($('#miniEq'), { reduceMotion, audio: termAudio }); })
         .catch(() => {});
@@ -558,6 +737,7 @@
     // what it's doing.
 
     let termEqualizer = null;  // the E key: the equalizer, full screen (set up below)
+    let termFocus = null;      // the / key: the terminal's prompt (set up below)
     const term = $('#term');
     if (term) {
         const screen = $('#termScreen'), cmdEl = $('#termCmd'), intEl = $('#termInt');
@@ -890,6 +1070,287 @@
             })().catch(() => {});
         };
 
+        // ---- a shell: type at the prompt below the screen ------------------------------------------
+        // Click the bottom line (or press /) and type: help lists what it understands. Programs run
+        // by name (./dragon, rain, terrain), songs play by a few words of their title, artist or
+        // album, themes switch, and there are a few things just for fun. ↑ ↓ go through what was
+        // typed before, Tab completes.
+        const input = $('#termInput'), out = $('#termOut'), before = $('#termBefore'), after = $('#termAfter'), caret = $('#termCaret');
+        const shellBorn = Date.now();
+        let hist = [];
+        try { hist = JSON.parse(store.get('stole:term:history') || '[]'); } catch { hist = []; }
+        let histAt = hist.length, outTimer = 0;
+        const THEME_NAMES = ['light', 'dark', 'sky', 'aurora', 'chrome', 'holo'];
+        const FILES = { 'about.txt': 1, 'contact.txt': 1, 'playlist.m3u': 1 };
+
+        function showOut(keep) {
+            out.classList.add('on');
+            clearTimeout(outTimer);
+            if (!keep) outTimer = setTimeout(() => { if (document.activeElement !== input) out.classList.remove('on'); }, 9000);
+        }
+        // a line of output: plain text, or parts with a colour each ([text, 'acc'|'dim'|'err'|'ok'|'pink'])
+        function print(parts, cls = '') {
+            const p = el('p', cls ? `to-${cls}` : '');
+            for (const part of [].concat(parts)) {
+                if (typeof part === 'string') p.appendChild(document.createTextNode(part));
+                else if (part instanceof Node) p.appendChild(part);
+                else { const s = el('span', part[1] ? `to-${part[1]}` : '', part[0]); p.appendChild(s); }
+            }
+            out.appendChild(p);
+            while (out.childElementCount > 80) out.firstElementChild.remove();
+            showOut(document.activeElement === input);
+            return p;
+        }
+        const link = (text, href) => { const a = el('a', '', text); a.href = href; a.target = '_blank'; a.rel = 'noopener'; return a; };
+        const pause = (ms) => new Promise((r) => setTimeout(r, reduceMotion.matches ? 0 : ms));
+
+        // what's typed, with a block caret where the cursor is
+        function paint() {
+            const v = input.value, at = input.selectionStart ?? v.length;
+            before.textContent = v.slice(0, at);
+            caret.textContent = v[at] || ' ';
+            after.textContent = v.slice(at + 1);
+            term.classList.toggle('is-typing', document.activeElement === input);
+        }
+        for (const ev of ['input', 'keyup', 'click', 'select', 'focus', 'blur']) input.addEventListener(ev, paint);
+        input.addEventListener('focus', () => { if (out.childElementCount) showOut(true); });
+        input.addEventListener('blur', () => { showOut(false); });
+        // the prompt line takes the click; the screen above still switches programs
+        $('.term-status').addEventListener('pointerdown', (e) => { if (e.target !== input) { e.preventDefault(); input.focus(); } });
+        termFocus = () => {
+            if (crateBody.classList.contains('is-term-closed')) openTerm();
+            term.scrollIntoView({ block: 'nearest', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+            input.focus({ preventScroll: true });
+            booting ||= boot();
+        };
+
+        const progByName = (name) => {
+            name = name.replace(/^\.\//, '').toLowerCase();
+            const alias = { 'make-it-rain': 'rain', money: 'rain', stole: 'logo', '3d': 'logo', fire: 'dragon', snake: 'ouroboros', dna: 'helix', ascii: 'viz', eq: 'viz', equalizer: 'viz' };
+            name = alias[name] || name;
+            return programs.findIndex((p) => p.name === name);
+        };
+        async function runProgram(name) {
+            if (!engine) await (booting ||= boot(name));
+            const i = progByName(name);
+            if (i < 0) return false;
+            if (i !== index) await switchTo(i);
+            return true;
+        }
+        function findSong(q) {
+            const words = q.split(/\s+/).map(fold).filter(Boolean);
+            if (!words.length) return null;
+            const hits = tracks.filter((t) => { const h = haystack.get(plRows[t.no - 1]) || fold(`${t.title} ${t.artist} ${t.album || ''}`); return words.every((w) => h.includes(w)); });
+            const whole = fold(q);
+            hits.sort((a, b) => (fold(b.title).startsWith(whole) ? 2 : fold(b.title).includes(whole) ? 1 : 0) - (fold(a.title).startsWith(whole) ? 2 : fold(a.title).includes(whole) ? 1 : 0));
+            return hits[0] || null;
+        }
+        const since = (ms) => { const m = Math.floor(ms / 60000); return m < 1 ? 'less than a minute' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+
+        const HELP = [
+            ['help', 'this list'], ['ls', 'what is here'], ['dragon · rain …', 'run a program'], ['viz <kind>', 'terrain, ring, waves …'],
+            ['play <words>', 'play a song'], ['pause · next · prev', 'the player'], ['vol <0-100>', 'the volume'], ['np', 'what plays here'],
+            ['listening', 'what Philipp hears now'], ['top', 'his top artists'], ['theme <name>', 'switch the look'], ['cat <file>', 'read a file'],
+            ['open <where>', 'telegram, email …'], ['neofetch', 'this machine'], ['big · small · exit', 'the window'],
+        ];
+        const COMMANDS = {
+            help() {
+                print('commands:', 'dim');
+                const w = Math.max(...HELP.map(([c]) => c.length)) + 2;
+                for (const [c, d] of HELP) print([[c.padEnd(w), 'acc'], d]);
+                print('↑↓ history · Tab completes · / comes here', 'dim');
+            },
+            ls() {
+                const names = programs.length ? programs.filter((p) => !p.viz || p.name === 'viz').map((p) => p.cmd.split(' ')[0].replace('./', '')) : ['helix', 'lily', 'dragon', 'ouroboros', 'make-it-rain', 'viz', 'stole'];
+                print([...names.map((n) => [`${n}*  `, 'ok']), ['viz/  ', 'acc'], 'about.txt  contact.txt  playlist.m3u']);
+            },
+            async run(args) { if (!args[0]) { print('run what? try: run dragon', 'dim'); return; } if (!(await runProgram(args[0]))) print(`run: ${args[0]}: no such program`, 'err'); },
+            async viz(args) {
+                const kinds = ['terrain', 'ring', 'waves', 'orb', 'bars'];
+                const k = (args[0] || '').replace(/^--/, '');
+                if (k && !kinds.includes(k) && k !== 'ascii') { print(`viz: ${k}? try ${kinds.join(', ')}, ascii`, 'err'); return; }
+                await runProgram(k && k !== 'ascii' ? k : 'viz');
+                print(['▶ ', ['viz', 'acc'], k ? ` --${k}` : ' --ascii', '  (E in the big window goes through them)'], 'dim');
+            },
+            cat(args) {
+                const f = args[0];
+                if (!f) { print('cat: which file? about.txt, contact.txt, playlist.m3u', 'dim'); return; }
+                if (f === 'about.txt') print($('.about')?.textContent.trim() || 'stole.cc');
+                else if (f === 'contact.txt') {
+                    print([['telegram  ', 'dim'], link('@intodus', 'https://t.me/intodus')]);
+                    print([['email     ', 'dim'], link('p@stole.cc', 'mailto:p@stole.cc')]);
+                    print([['discord   ', 'dim'], link('profile', `https://discord.com/users/${CONFIG.discordId}`)]);
+                } else if (f === 'playlist.m3u') {
+                    print(['#EXTM3U · ', [PLAYLIST.name, 'acc'], ` · ${tracks.length} songs`], 'dim');
+                    tracks.slice(0, 8).forEach((t) => print([[`${String(t.no).padStart(3)}  `, 'dim'], `${t.artist} – ${t.title}`]));
+                    print(`… and ${tracks.length - 8} more. play <words> plays one`, 'dim');
+                } else print(`cat: ${f}: no such file`, 'err');
+            },
+            play(args) {
+                if (!args.length) { if (audio.paused) { toggle(); print('▶ playing', 'ok'); } else print('already playing · pause stops it', 'dim'); return; }
+                const t = findSong(args.join(' '));
+                if (!t) { print(`play: nothing in the playlist matches “${args.join(' ')}”`, 'err'); return; }
+                playTrack(t);
+                print([['▶ ', 'ok'], [t.title, ''], [` – ${t.artist}`, 'dim']]);
+            },
+            pause() { if (!audio.paused) { toggle(); print('❚❚ paused', 'dim'); } else print('nothing is playing', 'dim'); },
+            resume() { COMMANDS.play([]); },
+            next() { nextTrack(true); setTimeout(() => current && print([['▶▶ ', 'ok'], current.title, [` – ${current.artist}`, 'dim']]), 50); },
+            prev() { prevTrack(); setTimeout(() => current && print([['◀◀ ', 'ok'], current.title, [` – ${current.artist}`, 'dim']]), 50); },
+            shuffle() { const t = tracks[Math.floor(Math.random() * tracks.length)]; playTrack(t); print([['⤮ ', 'pink'], t.title, [` – ${t.artist}`, 'dim']]); },
+            np() {
+                if (!current) { print('nothing loaded', 'dim'); return; }
+                const d = duration(), c = audio.currentTime || 0, w = 24, done = Math.round((d ? c / d : 0) * w);
+                print([[audio.paused ? '❚❚ ' : '▶ ', audio.paused ? 'dim' : 'ok'], current.title, [` – ${current.artist}`, 'dim']]);
+                print([['[', 'dim'], ['='.repeat(Math.max(0, done - 1)) + (done ? '>' : ''), 'acc'], ['-'.repeat(w - done), 'dim'], [`] ${fmtTime(c)} / ${fmtTime(d)}`, 'dim']]);
+            },
+            listening() {
+                if (!liveSong) { print('not listening to anything right now', 'dim'); return; }
+                print([[liveSong.now ? '● listening now: ' : 'just played: ', liveSong.now ? 'err' : 'dim'], liveSong.title, [` – ${liveSong.artist}`, 'dim']]);
+                print('the Listen button above the player plays it here', 'dim');
+            },
+            async top() {
+                print('top artists this month, from Last.fm …', 'dim');
+                try {
+                    const body = await lastfm('user.gettopartists', { period: '1month', limit: 6 });
+                    const list = [].concat(body.topartists?.artist || []);
+                    const max = Math.max(1, ...list.map((a) => +a.playcount || 0));
+                    list.forEach((a, i) => print([[`${i + 1}  `, 'dim'], a.name.padEnd(20).slice(0, 20), ['█'.repeat(Math.max(1, Math.round(((+a.playcount || 0) / max) * 18))), 'acc']]));
+                } catch { print('top: Last.fm did not answer', 'err'); }
+            },
+            theme(args) {
+                const t = (args[0] || '').toLowerCase();
+                if (!t) { print(['themes: ', ...THEME_NAMES.map((n) => [`${n}${n === root.dataset.theme ? '*' : ''}  `, n === root.dataset.theme ? 'acc' : ''])]); return; }
+                if (!THEME_NAMES.includes(t)) { print(`theme: ${t}? try ${THEME_NAMES.join(', ')}`, 'err'); return; }
+                switchTheme(t, term.getBoundingClientRect());
+                print(['theme → ', [t, 'acc']]);
+            },
+            themes() { COMMANDS.theme([]); },
+            vol(args) {
+                if (!args.length) { print(`volume ${vol}`, 'dim'); return; }
+                const v = clamp(parseInt(args[0], 10), 0, 100);
+                if (!Number.isFinite(v)) { print('vol: a number from 0 to 100', 'err'); return; }
+                vol = v; volIn.value = v; paintRange(volIn); applyVolume(); store.set('stole:vol', String(v));
+                print([['volume ', 'dim'], ['▮'.repeat(Math.round(v / 10)), 'acc'], ['▯'.repeat(10 - Math.round(v / 10)), 'dim'], ` ${v}`]);
+            },
+            open(args) {
+                const where = { telegram: 'https://t.me/intodus', email: 'mailto:p@stole.cc', mail: 'mailto:p@stole.cc', discord: `https://discord.com/users/${CONFIG.discordId}`, lastfm: `https://www.last.fm/user/${CONFIG.lastfmUser}`, music: PLAYLIST.url || 'https://music.apple.com' };
+                const w = (args[0] || '').toLowerCase();
+                if (!where[w]) { print(`open: ${w || '?'} · try ${Object.keys(where).join(', ')}`, w ? 'err' : 'dim'); return; }
+                window.open(where[w], '_blank', 'noopener');
+                print(['opening ', [w, 'acc'], ' …'], 'dim');
+            },
+            whoami() { print([['philipp', 'acc'], ' · germany · ', ['stole.cc', 'pink']]); },
+            neofetch() {
+                // a record
+                const logo = ['   ▄▄███▄▄   ', ' ▄█▀▀   ▀▀█▄ ', '██  ▄▀▀▀▄  ██', '██  █ ● █  ██', '██  ▀▄▄▄▀  ██', ' ▀█▄▄   ▄▄█▀ ', '   ▀▀███▀▀   '];
+                const cut = (x, n = 22) => (x.length > n ? `${x.slice(0, n - 1)}…` : x);
+                const pal = termAudio.palette;
+                const sw = pal ? ['low', 'mid', 'high'].map((k) => { const s = el('span', '', '███'); s.style.color = `rgb(${pal[k].map(Math.round).join(',')})`; return s; }) : [['███', 'acc'], ['███', 'pink'], ['███', 'ok']];
+                const total = tracks.reduce((a, t) => a + (t.ms || 0), 0) / 1000;
+                const lines = [
+                    [['philipp', 'acc'], '@', ['stole.cc', 'pink']], [['-'.repeat(16), 'dim']],
+                    [['os     ', 'acc'], 'stole.cc (web)'], [['host   ', 'acc'], `Frankfurt ${new Intl.DateTimeFormat('en-GB', { timeZone: CONFIG.timeZone, hour: '2-digit', minute: '2-digit' }).format(new Date())}`],
+                    [['shell  ', 'acc'], 'stole-sh 1.0'], [['theme  ', 'acc'], root.dataset.theme],
+                    [['songs  ', 'acc'], `${tracks.length} · ${fmtLong(total)}`],
+                    [['music  ', 'acc'], current ? cut(current.title) : '—'],
+                    [['uptime ', 'acc'], since(Date.now() - shellBorn)],
+                    sw,
+                ];
+                const n = Math.max(logo.length, lines.length);
+                for (let i = 0; i < n; i++) print([[logo[i] || ' '.repeat(13), 'pink'], '  ', ...(lines[i] || [])]);
+            },
+            date() { print(new Intl.DateTimeFormat('en-GB', { timeZone: CONFIG.timeZone, dateStyle: 'full', timeStyle: 'medium' }).format(new Date()) + ' (Frankfurt)'); },
+            uptime() { print(`up ${since(Date.now() - shellBorn)}, 1 user, load average: ${(0.2 + Math.random() * 0.4).toFixed(2)} ${(0.2 + Math.random() * 0.3).toFixed(2)} ${(0.2 + Math.random() * 0.2).toFixed(2)}`); },
+            echo(args) { print(args.join(' ')); },
+            clear() { out.replaceChildren(); out.classList.remove('on'); },
+            history() { hist.slice(-20).forEach((h, i) => print([[`${String(hist.length - Math.min(20, hist.length) + i + 1).padStart(4)}  `, 'dim'], h])); },
+            big() { zoom(); }, small() { unzoom(); },
+            exit() { print('logout', 'dim'); setTimeout(closeTerm, 400); },
+            pwd() { print('/home/stole'); },
+            cd(args) { print(args[0] && args[0] !== '~' ? `cd: ${args[0]}: you're already where the music is` : '~', 'dim'); },
+            sudo() { print('philipp is not in the sudoers file. This incident will be reported.', 'err'); },
+            rm(args) {
+                if (args.join(' ').includes('-rf')) {
+                    term.classList.remove('is-glitch'); void term.offsetWidth; term.classList.add('is-glitch');
+                    setTimeout(() => term.classList.remove('is-glitch'), 1200);
+                    print('rm: deleting stole.cc … just kidding.', 'err');
+                } else print('rm: nothing here wants to be removed', 'dim');
+            },
+            async ping() {
+                for (let i = 0; i < 4; i++) { print(`64 bytes from stole.cc: icmp_seq=${i} ttl=64 time=${(0.2 + Math.random() * 0.6).toFixed(3)} ms`); await pause(420); }
+                print('4 packets transmitted, 4 received, 0% packet loss', 'dim');
+            },
+            vim() { print('this terminal has no vim. you would never get out anyway.', 'dim'); },
+            hello() { print('hi :) type help to see what I can do', 'ok'); },
+        };
+        Object.assign(COMMANDS, { hi: COMMANDS.hello, back: COMMANDS.prev, previous: COMMANDS.prev, skip: COMMANDS.next, stop: COMMANDS.pause, quit: COMMANDS.exit, max: COMMANDS.big, min: COMMANDS.small, nowplaying: COMMANDS.np, now: COMMANDS.np, volume: COMMANDS.vol, nano: COMMANDS.vim, emacs: COMMANDS.vim, contact: () => COMMANDS.cat(['contact.txt']), about: () => COMMANDS.cat(['about.txt']), '?': COMMANDS.help });
+
+        async function exec(line) {
+            print(line, 'cmd');
+            const [cmd = '', ...args] = line.trim().split(/\s+/);
+            const c = cmd.toLowerCase();
+            try {
+                if (COMMANDS[c]) await COMMANDS[c](args);
+                else if (c.startsWith('./') || progByName(c) >= 0 || (!programs.length && ['helix', 'lily', 'dragon', 'ouroboros', 'rain', 'make-it-rain', 'viz', 'stole', 'logo', 'terrain', 'ring', 'waves', 'orb', 'bars'].includes(c.replace('./', '')))) {
+                    if (!(await runProgram(c))) print(`zsh: no such file or directory: ${cmd}`, 'err');
+                } else if (FILES[c]) print(`zsh: permission denied: ${cmd} · try cat ${cmd}`, 'err');
+                else print(`zsh: command not found: ${cmd} · help lists what there is`, 'err');
+            } catch {
+                print(`${cmd}: something went wrong`, 'err');
+            }
+        }
+
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const line = input.value;
+                input.value = '';
+                paint();
+                if (!line.trim()) { next().catch(() => {}); return; }  // as before: Enter on its own, the next program
+                if (hist[hist.length - 1] !== line) { hist.push(line); hist = hist.slice(-50); store.set('stole:term:history', JSON.stringify(hist)); }
+                histAt = hist.length;
+                exec(line);
+            } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                e.preventDefault();
+                histAt = clamp(histAt + (e.key === 'ArrowUp' ? -1 : 1), 0, hist.length);
+                input.value = hist[histAt] || '';
+                requestAnimationFrame(() => { input.setSelectionRange(input.value.length, input.value.length); paint(); });
+            } else if (e.key === 'Tab') {
+                e.preventDefault();
+                const v = input.value, parts = v.split(/\s+/);
+                let options = [];
+                if (parts.length <= 1) options = [...Object.keys(COMMANDS), ...programs.map((p) => p.name)].filter((c) => c.startsWith(v.toLowerCase()));
+                else if (parts[0] === 'theme') options = THEME_NAMES.filter((t) => t.startsWith(parts[1] || '')).map((t) => `theme ${t}`);
+                else if (parts[0] === 'cat') options = Object.keys(FILES).filter((f) => f.startsWith(parts[1] || '')).map((f) => `cat ${f}`);
+                else if (parts[0] === 'run' || parts[0] === 'viz') options = programs.map((p) => p.name).filter((n) => n.startsWith(parts[1] || '')).map((n) => `${parts[0]} ${n}`);
+                else if (parts[0] === 'play') { const t = findSong(parts.slice(1).join(' ')); if (t) options = [`play ${t.title}`]; }
+                else if (parts[0] === 'open') options = ['telegram', 'email', 'discord', 'lastfm', 'music'].filter((w) => w.startsWith(parts[1] || '')).map((w) => `open ${w}`);
+                options = [...new Set(options)];
+                if (options.length === 1) input.value = options[0] + (parts.length <= 1 ? ' ' : '');
+                else if (options.length > 1) {
+                    // as far as they all agree, then the choices
+                    let common = options[0];
+                    for (const o of options) while (!o.startsWith(common)) common = common.slice(0, -1);
+                    if (common.length > v.length) input.value = common;
+                    else print(options.join('   '), 'dim');
+                }
+                paint();
+            } else if (e.key === 'Escape') {
+                input.blur();
+                out.classList.remove('on');
+            } else if (e.key === 'c' && e.ctrlKey) {
+                e.preventDefault();
+                print(`${input.value}^C`, 'cmd');
+                input.value = '';
+                paint();
+            } else if (e.key === 'l' && e.ctrlKey) {
+                e.preventDefault();
+                COMMANDS.clear();
+            }
+        });
+        paint();
+
         screen.addEventListener('keydown', (e) => {
             if (e.key !== 'Enter') return;  // Space plays and pauses, here too
             e.preventDefault();
@@ -953,6 +1414,9 @@
             cycleTheme();
         } else if (key === 'e' && !typing) {
             termEqualizer?.();
+        } else if (e.key === '/' && !typing) {
+            e.preventDefault();
+            termFocus?.();
         }
     });
 
@@ -1022,6 +1486,7 @@
     setInterval(tickActivityTimes, 1000);
 
     function renderDiscord(d) {
+        liveFromLanyard?.(d.kv || {});
         dbox.hidden = false;
         $('#dNote').hidden = true;
         const u = d.discord_user || {};
@@ -1089,10 +1554,14 @@
     const lookups = new Map();
     const lastfmImg = (imgs) => [].concat(imgs || []).reverse().find((i) => i['#text'] && !i['#text'].includes(LASTFM_BLANK))?.['#text'] || '';
 
+    // Last.fm now answers only to keys whose owner has Pro (error 33): once it says so, it isn't asked again
+    let lastfmBlocked = false;
     async function lastfm(method, params = {}) {
+        if (lastfmBlocked) throw new Error('Last.fm wants a Pro subscription for its API');
         const q = new URLSearchParams({ method, format: 'json', user: CONFIG.lastfmUser, api_key: CONFIG.lastfmKey, ...params });
         const res = await fetch(`https://ws.audioscrobbler.com/2.0/?${q}`, { cache: 'no-store' });
         const body = await res.json();
+        if (body.error === 33) lastfmBlocked = true;
         if (body.error) throw new Error(body.message || `Last.fm error ${body.error}`);
         return body;
     }
@@ -1316,6 +1785,128 @@
         pollDiscord();
         pollRecent();
     });
+
+    // ---- live: what's on in Apple Music right now ------------------------------------------
+    // The newest scrobble from Last.fm: while a song is "now playing", a strip above the deck says
+    // so, with its cover and a button that plays it here (from the playlist, or Apple's preview).
+    // For a few minutes after it ends it says "Just played", then it goes.
+
+    const liveEl = $('#live'), livePlay = $('#livePlay');
+    let liveSong = null, liveSig = '';
+    const playable = new Map();
+    function findPlayable(item) {
+        const key = songKey(item.title, item.artist);
+        if (playable.has(key)) return playable.get(key);
+        const job = (async () => {
+            const t = inPlaylist.get(key);
+            if (t) return t;
+            try {
+                for (const q of [`${item.artist} ${item.title}`, item.title]) {
+                    const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=25&country=de`);
+                    const data = await res.json();
+                    const r = (data.results || []).find((x) => x.previewUrl && norm(x.trackName) === norm(item.title) && norm(x.artistName).includes(leadArtist(item.artist)));
+                    if (r) {
+                        return {
+                            id: String(r.trackId), title: r.trackName, artist: r.artistName, album: r.collectionName || '',
+                            art: (r.artworkUrl100 || '').replace('100x100bb', '512x512bb'), preview: r.previewUrl, ms: r.trackTimeMillis || 0, no: '',
+                        };
+                    }
+                }
+            } catch {
+                playable.delete(key);
+            }
+            return null;
+        })();
+        playable.set(key, job);
+        return job;
+    }
+    liveSync = () => {
+        if (!liveSong) return;
+        const on = current && songKey(current.title, current.artist) === songKey(liveSong.title, liveSong.artist) && !audio.paused;
+        livePlay.textContent = on ? 'Playing' : 'Listen';
+        livePlay.disabled = !!on;
+    };
+    audio.addEventListener('play', () => liveSync?.());
+    audio.addEventListener('pause', () => liveSync?.());
+    livePlay.addEventListener('click', async () => {
+        if (!liveSong) return;
+        livePlay.disabled = true;
+        const t = await findPlayable(liveSong);
+        if (t) playTrack(t); else { toast('No preview for this song'); livePlay.disabled = false; }
+    });
+    function renderLive(item) {
+        const sig = item ? `${item.title}|${item.artist}|${item.now}` : '';
+        if (sig === liveSig) { liveSync(); return; }
+        liveSig = sig;
+        liveSong = item;
+        if (!item) { liveEl.hidden = true; return; }
+        $('#liveLabel').textContent = item.now ? 'Listening now' : 'Just played';
+        liveEl.classList.toggle('is-past', !item.now);
+        $('#liveTitle').textContent = item.title;
+        $('#liveArtist').textContent = item.artist;
+        const text = $('#liveText');
+        text.href = `https://music.apple.com/de/search?term=${encodeURIComponent(`${item.artist} ${item.title}`)}`;
+        const art = $('#liveArt');
+        art.removeAttribute('src');
+        if (item.img) art.src = item.img;
+        lookUp(item).then((hit) => {
+            if (liveSong !== item) return;
+            if (hit.art) art.src = hit.art;
+            if (hit.url) text.href = hit.url;
+        });
+        // fresh in, so it's seen
+        liveEl.hidden = false;
+        liveEl.style.animation = 'none'; void liveEl.offsetWidth; liveEl.style.animation = '';
+        liveSync();
+        findPlayable(item);  // ready for a click
+    }
+    // two sources: the stole.cc Helper on the Mac (through Lanyard, exact and quick), else Last.fm
+    let fromHelper = null, fromLastfm = null;
+    const showLive = () => renderLive(fromHelper || fromLastfm);
+    liveFromLanyard = (kv) => {
+        let m = null;
+        try { m = kv.music ? JSON.parse(kv.music) : null; } catch { m = null; }
+        fromHelper = null;
+        if (m && m.at) {
+            const age = Date.now() - m.at;
+            if (m.state === 'playing') {
+                // still on: told within the last few minutes, or the song can't have ended yet
+                const left = Math.max(0, ((m.duration || 0) - (m.position || 0)) * 1000);
+                const end = m.at + Math.max(left, 0);
+                if (age < 5 * 60e3 || Date.now() < end + 60e3) fromHelper = { title: m.title, artist: m.artist, now: true, at: m.at };
+                else if (Date.now() < end + 8 * 60e3) fromHelper = { title: m.title, artist: m.artist, now: false, at: end };
+            } else if (m.state === 'paused' && m.title && age < 10 * 60e3) {
+                fromHelper = { title: m.title, artist: m.artist, now: false, at: m.at };
+            }
+        }
+        showLive();
+    };
+    async function pollLive() {
+        if (document.hidden || lastfmBlocked) return;
+        try {
+            const body = await lastfm('user.getrecenttracks', { limit: 1 });
+            const t = [].concat(body.recenttracks?.track || [])[0];
+            fromLastfm = null;
+            if (t) {
+                const item = {
+                    title: t.name || '', artist: t.artist?.['#text'] || t.artist?.name || '',
+                    now: t['@attr']?.nowplaying === 'true', at: t.date?.uts ? t.date.uts * 1000 : Date.now(), img: lastfmImg(t.image),
+                };
+                if (item.now || Date.now() - item.at < 8 * 60 * 1000) fromLastfm = item;
+            }
+            showLive();
+        } catch { /* keep what's shown */ }
+    }
+    if (CONFIG.lastfmUser && CONFIG.lastfmKey) {
+        pollLive();
+        setInterval(pollLive, 30000);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) pollLive(); });
+    }
+
+    // ---- installable: a service worker that asks the network first (see sw.js) -------------
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+        addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}), { once: true });
+    }
 
     // ---- start -------------------------------------------------------------------------
 

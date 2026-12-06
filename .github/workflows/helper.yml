@@ -1,0 +1,35 @@
+# Builds the Mac helper for stole.cc/player whenever it changes. On main, the zip is put on the
+# "helper" release, where the player page links to it.
+name: Build the Mac helper
+
+on:
+  push:
+    paths:
+      - 'helper/**'
+      - '.github/workflows/helper.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: bash helper/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stole-helper
+          path: helper/build/stole-helper.zip
+      - name: Put it on the release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view helper >/dev/null 2>&1; then
+            gh release create helper --title "stole.cc Helper" --latest=false \
+              --notes "The menu bar app for stole.cc/player. Unzip, move to Applications, open. See helper/README.md."
+          fi
+          gh release upload helper helper/build/stole-helper.zip --clobber

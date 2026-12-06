@@ -16,7 +16,7 @@
         (function () {
             var t = null;
             try { t = localStorage.getItem('stole:theme'); } catch (e) {}
-            if (!/^(light|dark|sky)$/.test(t || '')) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            if (!/^(light|dark|sky|aurora|chrome|holo)$/.test(t || '')) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
             document.documentElement.dataset.theme = t;
         })();
     </script>

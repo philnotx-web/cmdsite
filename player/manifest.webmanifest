@@ -1,0 +1,17 @@
+{
+    "name": "stole.cc player",
+    "short_name": "player",
+    "description": "What the Mac is playing, as a visualizer, exactly on the beat.",
+    "id": "/player/",
+    "start_url": "/player/",
+    "scope": "/player/",
+    "display": "standalone",
+    "display_override": ["fullscreen", "standalone"],
+    "background_color": "#08090c",
+    "theme_color": "#08090c",
+    "icons": [
+        { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+        { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+        { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    ]
+}
