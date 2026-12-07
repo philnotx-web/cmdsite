@@ -116,7 +116,8 @@ export function createMiniEq(canvas, { reduceMotion, audio = {}, text = NAME } =
     const tone = (c) => (onLight() ? [c[0] * 0.72, c[1] * 0.72, c[2] * 0.72] : c);
     const rgba = (c, al) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${al.toFixed(3)})`;
 
-    function drawAscii(now) {
+    function drawAscii(now, elapsed) {
+        let busy = false;  // a cell still scrambling
         ctx.font = `700 ${(chh * 1.02).toFixed(2)}px ${MONO}`;
         ctx.textBaseline = 'middle';
         ctx.textAlign = 'center';
@@ -141,19 +142,22 @@ export function createMiniEq(canvas, { reduceMotion, audio = {}, text = NAME } =
                     until[i] = now + (still() ? 0 : 0.1 + Math.random() * 0.3);  // a short scramble, then it locks
                 }
                 // now and then, while it rests, a cell flickers
-                if (mode === 'name' && !still() && want[i] !== ' ' && now > until[i] && Math.random() < 0.0008) until[i] = now + 0.12;
+                // (as often per second however often it's drawn)
+                if (mode === 'name' && !still() && want[i] !== ' ' && now > until[i] && Math.random() < 0.0008 * elapsed / 0.016) until[i] = now + 0.12;
                 const scrambling = now < until[i];
+                if (scrambling) busy = true;
                 cur[i] = scrambling ? NOISE[(Math.random() * NOISE.length) | 0] : want[i];
                 if (cur[i] === ' ') continue;
                 ctx.fillStyle = scrambling ? rgba([col[0] * 0.6 + 100, col[1] * 0.6 + 100, col[2] * 0.6 + 100], 0.9) : rgba(col, 1);
                 ctx.fillText(cur[i], (k + 0.5) * cw, (r + 0.5) * chh);
             }
         }
+        return busy;
     }
 
     function frame(t) {
         raf = 0;
-        const now = t / 1000, dt = Math.min(0.05, last ? now - last : 0.016);
+        const now = t / 1000, elapsed = Math.min(0.5, last ? now - last : 0.016), dt = Math.min(0.05, elapsed);
         last = now;
         a.update({ audio, dt, now, reduce: false });
         const pal = audio.palette;
@@ -171,12 +175,15 @@ export function createMiniEq(canvas, { reduceMotion, audio = {}, text = NAME } =
         }
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, W, H);
-        drawAscii(now);
-        // resting, the name still lives: the odd flicker
-        if (!moving && !still()) moving = true;
-        if (moving && visible && !document.hidden) raf = requestAnimationFrame(frame);
+        const busy = drawAscii(now, elapsed);
+        if (!visible || document.hidden) return;
+        if (moving) raf = requestAnimationFrame(frame);
+        // resting, the name still lives: the odd flicker. For that, thirty frames a second while a cell
+        // scrambles and nine while none does are plenty (and half the work, or less, of every frame)
+        else if (!still()) restTimer = setTimeout(() => { restTimer = 0; if (!raf) raf = requestAnimationFrame(frame); }, busy ? 30 : 110);
     }
-    function wake() { if (!raf && visible && ready) { last = 0; raf = requestAnimationFrame(frame); } }
+    let restTimer = 0;
+    function wake() { if (!raf && visible && ready) { clearTimeout(restTimer); restTimer = 0; last = 0; raf = requestAnimationFrame(frame); } }
 
     new ResizeObserver(size).observe(canvas);
     new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (visible) wake(); }).observe(canvas);

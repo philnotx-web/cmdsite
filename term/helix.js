@@ -52,6 +52,17 @@ export function create({ rng }) {
             for (const off of [-0.6, 0, 0.6]) points.push(scatter({ kind: 1, u, f, off, letter: f < 0.5 ? base : PAIR[base] }));
         }
     }
+    // what stays the same from frame to frame, worked out once: where the axis is at each point, and
+    // the angle round it before the turning (each frame then turns it by the spin with four products
+    // instead of a sine and a cosine per point)
+    for (const p of points) {
+        p.ax = axisX(p.u); p.ay = (p.u - 0.5) * LENGTH; p.az = axisZ(p.u);
+        if (p.kind === 0) { const a = angle(p.u, p.strand, 0); p.cb = Math.cos(a); p.sb = Math.sin(a); p.col = STRANDS[p.strand]; }
+        else {
+            const a0 = angle(p.u, 0, 0), a1 = angle(p.u, 1, 0);
+            p.c0 = Math.cos(a0); p.s0 = Math.sin(a0); p.c1 = Math.cos(a1); p.s1 = Math.sin(a1); p.col = BASES[p.letter];
+        }
+    }
 
     function phase(g) {
         if (g.reduce) return { build: 2, blow: -1, stars: 1, state: 'still' };
@@ -73,6 +84,7 @@ export function create({ rng }) {
             if (ph.blow >= 1) return ph.state;  // gone, and dark for a moment
             const time = g.now;
             const spin = (g.reduce ? 0 : time * 0.7) + g.spin;
+            const cs = Math.cos(spin), ss = Math.sin(spin);
             const cam = camera({
                 roll: 0.16, yaw: g.reduce ? 0 : Math.sin(time * 0.23) * 0.3, tilt: -0.28, dist: 7,
                 unit: Math.min(g.cols / 3, (g.rows * g.aspect) / 4.5), cx: g.cols / 2, cy: g.rows / 2,
@@ -99,21 +111,18 @@ export function create({ rng }) {
                     }
                 }
 
-                const u = p.u;
-                const ax = axisX(u), ay = (u - 0.5) * LENGTH, az = axisZ(u);
-                let x, y, z, nx, ny, nz, col;
+                const ax = p.ax, ay = p.ay, az = p.az, col = p.col;
+                let x, y, z, nx, ny, nz;
                 if (p.kind === 0) {
-                    const a = angle(u, p.strand, spin);
-                    const c = Math.cos(a), s = Math.sin(a);
+                    // cos and sin of (the angle + spin)
+                    const c = p.cb * cs - p.sb * ss, s = p.sb * cs + p.cb * ss;
                     x = ax + c * RADIUS; y = ay + p.v * RIBBON; z = az + s * RADIUS;
                     nx = c; ny = 0; nz = s;  // a ribbon on the cylinder faces out from the axis
-                    col = STRANDS[p.strand];
                 } else {
-                    const a0 = angle(u, 0, spin), a1 = angle(u, 1, spin);
-                    const x0 = Math.cos(a0) * RADIUS, z0 = Math.sin(a0) * RADIUS, x1 = Math.cos(a1) * RADIUS, z1 = Math.sin(a1) * RADIUS;
+                    const x0 = (p.c0 * cs - p.s0 * ss) * RADIUS, z0 = (p.s0 * cs + p.c0 * ss) * RADIUS;
+                    const x1 = (p.c1 * cs - p.s1 * ss) * RADIUS, z1 = (p.s1 * cs + p.c1 * ss) * RADIUS;
                     x = ax + x0 + (x1 - x0) * p.f; y = ay + p.off * 0.045; z = az + z0 + (z1 - z0) * p.f;
                     nx = 0; ny = 1; nz = 0;  // the base pairs lie flat
-                    col = BASES[p.letter];
                 }
                 if (fly > 0) {
                     // swirl round the axis on the way in
@@ -155,7 +164,8 @@ export function create({ rng }) {
                     k *= 0.5 + 0.7 * lum;
                 }
                 // a little white where the light catches a backbone
-                const spec = p.kind === 0 && fly <= 0.04 && gone <= 0.04 ? Math.pow(Math.max(0, d), 14) * 0.45 : 0;
+                let spec = 0;
+                if (p.kind === 0 && d > 0 && fly <= 0.04 && gone <= 0.04) { const d2 = d * d, d4 = d2 * d2; spec = d4 * d4 * d4 * d2 * 0.45; }  // d^14
                 g.put(px, py, ooz, glyph, Math.min(255, col[0] * k + 255 * spec), Math.min(255, col[1] * k + 255 * spec), Math.min(255, col[2] * k + 255 * spec));
             }
             return ph.state;

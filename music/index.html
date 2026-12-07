@@ -149,10 +149,6 @@
     </style>
 </head>
 <body>
-    <div class="ambient" aria-hidden="true"><img id="bgA" alt=""><img id="bgB" alt=""></div>
-    <div class="stage" id="stage" role="img" aria-label="A visualizer of the song that's playing"></div>
-    <div class="scrim" aria-hidden="true"></div>
-
     <header class="bar">
         <a class="mark" href="/">stole.cc<span>music</span></a>
         <div class="bar-end">
@@ -167,6 +163,10 @@
     </header>
 
     <main>
+    <div class="ambient" aria-hidden="true"><img id="bgA" alt=""><img id="bgB" alt=""></div>
+    <div class="stage" id="stage" role="img" aria-label="A visualizer of the song that's playing"></div>
+    <div class="scrim" aria-hidden="true"></div>
+
         <h1 class="sr-only">Music</h1>
         <section class="now" aria-live="polite">
             <div class="cover"><img id="artA" alt=""><img id="artB" alt=""></div>
@@ -197,7 +197,7 @@
         <div class="start" id="start">
             <div class="start-inner">
                 <button type="button" id="startBtn" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.9l10.2-6.4a1 1 0 0 0 0-1.8L9.5 4.7A1 1 0 0 0 8 5.6Z"/></svg></button>
-                <p>Space plays · Q the songs</p>
+                <p class="keys-only">Space plays · Q the songs</p>
             </div>
         </div>
     </main>

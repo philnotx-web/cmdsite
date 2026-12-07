@@ -4,11 +4,8 @@
     const CONFIG = {
         timeZone: 'Europe/Berlin',
         discordId: '832332232982528000',
-        // Last.fm: only a fallback for the live strip now (its API wants Pro); "Recently played"
-        // comes from the stole.cc Helper through Lanyard.
-        // Free API key: https://www.last.fm/api/account/create
-        lastfmUser: 'imsolost222',
-        lastfmKey: 'd7d05b5352f4a3571646f0768c53a46b',
+        // what plays on the Mac and what was played come from the stole.cc Helper, through
+        // Lanyard (Last.fm's API wants Pro now, even for the recent tracks)
     };
 
     // playlist.js provides the tracks; without it there's just the one local song
@@ -438,9 +435,9 @@
         if (t.bg) cover.style.background = t.bg;
         cover.append(art, el('span', 'song-play'));
         const text = el('span', 'song-text');
-        text.append(el('span', 'song-title', t.title), el('span', 'song-artist', t.artist));
+        // the name a screen reader says is what's written: "Wrist Cry by Bladee"
+        text.append(el('span', 'song-title', t.title), el('span', 'sr-only', ' by '), el('span', 'song-artist', t.artist));
         card.append(cover, text);
-        card.setAttribute('aria-label', `${t.no}. ${t.title} by ${t.artist}`);
         card.addEventListener('click', () => playTrack(t));
         card.addEventListener('pointerenter', () => turntable?.preload(t), { passive: true });
         li.appendChild(card);
@@ -668,9 +665,17 @@
     const ttHost = $('#tt');
     flatRecord.addEventListener('click', toggle);
 
-    // the 3D deck is the heaviest file here (three.js): it loads once the page has shown itself and the
-    // browser has a quiet moment, so the words and the playlist come first; the flat record stands in
+    // the 3D deck is the heaviest file here (three.js): it loads once the page has shown itself, the
+    // browser has a quiet moment and the deck is (nearly) on screen, so the words and the playlist come
+    // first; the flat record stands in. On a phone, where it sits below the contacts, that's once the
+    // page is scrolled towards it.
+    const nearScreen = (el) => new Promise((ok) => {
+        if (!('IntersectionObserver' in window)) { ok(); return; }
+        const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) { io.disconnect(); ok(); } }, { rootMargin: '240px 0px' });
+        io.observe(el);
+    });
     const deckModule = new Promise((ok) => (document.readyState === 'complete' ? ok() : addEventListener('load', ok, { once: true })))
+        .then(() => nearScreen(ttHost))
         .then(() => new Promise((ok) => (window.requestIdleCallback ? requestIdleCallback(ok, { timeout: 900 }) : setTimeout(ok, 200))))
         .then(() => import('./turntable.js'));
 
@@ -1153,7 +1158,7 @@
             ['help', 'this list'], ['ls', 'what is here'], ['dragon · rain …', 'run a program'], ['viz <kind>', 'terrain, ring, waves …'],
             ['play <words>', 'play a song'], ['pause · next · prev', 'the player'], ['vol <0-100>', 'the volume'], ['np', 'what plays here'],
             ['listening', 'what Philipp hears now'], ['top', 'his most played lately'], ['last <song>', 'when he last played it'], ['theme <name>', 'switch the look'], ['cat <file>', 'read a file'],
-            ['open <where>', 'telegram, email …'], ['neofetch', 'this machine'], ['big · small · exit', 'the window'],
+            ['open <where>', 'telegram, email …'], ['neofetch', 'this machine'], ['keys', 'the keyboard shortcuts'], ['big · small · exit', 'the window'],
         ];
         const COMMANDS = {
             help() {
@@ -1211,6 +1216,7 @@
                 print([[liveSong.now ? '● listening now: ' : 'just played: ', liveSong.now ? 'err' : 'dim'], liveSong.title, [` – ${liveSong.artist}`, 'dim']]);
                 print('the Listen button above the player plays it here', 'dim');
             },
+            keys() { openKeys(); },
             top() {
                 // the artists of the most songs played in the last 30 days, from the helper's history
                 const since = Date.now() - 30 * 86400e3, count = new Map();
@@ -1249,7 +1255,7 @@
                 print([['volume ', 'dim'], ['▮'.repeat(Math.round(v / 10)), 'acc'], ['▯'.repeat(10 - Math.round(v / 10)), 'dim'], ` ${v}`]);
             },
             open(args) {
-                const where = { telegram: 'https://t.me/intodus', email: 'mailto:p@stole.cc', mail: 'mailto:p@stole.cc', discord: `https://discord.com/users/${CONFIG.discordId}`, lastfm: `https://www.last.fm/user/${CONFIG.lastfmUser}`, music: PLAYLIST.url || 'https://music.apple.com' };
+                const where = { telegram: 'https://t.me/intodus', email: 'mailto:p@stole.cc', mail: 'mailto:p@stole.cc', discord: `https://discord.com/users/${CONFIG.discordId}`, music: PLAYLIST.url || 'https://music.apple.com' };
                 const w = (args[0] || '').toLowerCase();
                 if (!where[w]) { print(`open: ${w || '?'} · try ${Object.keys(where).join(', ')}`, w ? 'err' : 'dim'); return; }
                 window.open(where[w], '_blank', 'noopener');
@@ -1340,7 +1346,7 @@
                 else if (parts[0] === 'cat') options = Object.keys(FILES).filter((f) => f.startsWith(parts[1] || '')).map((f) => `cat ${f}`);
                 else if (parts[0] === 'run' || parts[0] === 'viz') options = programs.map((p) => p.name).filter((n) => n.startsWith(parts[1] || '')).map((n) => `${parts[0]} ${n}`);
                 else if (parts[0] === 'play') { const t = findSong(parts.slice(1).join(' ')); if (t) options = [`play ${t.title}`]; }
-                else if (parts[0] === 'open') options = ['telegram', 'email', 'discord', 'lastfm', 'music'].filter((w) => w.startsWith(parts[1] || '')).map((w) => `open ${w}`);
+                else if (parts[0] === 'open') options = ['telegram', 'email', 'discord', 'music'].filter((w) => w.startsWith(parts[1] || '')).map((w) => `open ${w}`);
                 options = [...new Set(options)];
                 if (options.length === 1) input.value = options[0] + (parts.length <= 1 ? ' ' : '');
                 else if (options.length > 1) {
@@ -1399,6 +1405,7 @@
     document.addEventListener('keydown', (e) => { if (e.key === 'Tab') focusByPointer = false; }, true);
     document.addEventListener('keydown', (e) => {
         if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (keysDlg?.open) return;  // the list of keys is up: Esc closes it, nothing else happens
         const t = e.target;
         const typing = (t.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(t.type)) || t.tagName === 'TEXTAREA' || t.isContentEditable;
         const key = e.key.toLowerCase();
@@ -1432,7 +1439,22 @@
         } else if (e.key === '/' && !typing) {
             e.preventDefault();
             termFocus?.();
+        } else if (e.key === '?' && !typing) {
+            e.preventDefault();
+            openKeys();
         }
+    });
+
+    // ---- the keys, listed (?) ---------------------------------------------------------------
+    const keysDlg = $('#keys');
+    function openKeys() {
+        if (!keysDlg || keysDlg.open) return;
+        if (typeof keysDlg.showModal === 'function') keysDlg.showModal(); else keysDlg.setAttribute('open', '');
+    }
+    $('#keysBtn')?.addEventListener('click', openKeys);
+    keysDlg?.addEventListener('click', (e) => {
+        // a click on the dim backdrop (the dialog itself, outside its content) or on × closes it
+        if (e.target === keysDlg || e.target.closest('[data-close]')) keysDlg.close();
     });
 
     // ---- Discord (Lanyard) -----------------------------------------------------------------
@@ -1558,25 +1580,11 @@
     // ---- songs elsewhere: covers and Apple Music links ---------------------------------------
     // From the playlist when the song is in it, otherwise from Apple's search (remembered).
 
-    const LASTFM_BLANK = '2a96cbd8b46e442fc41c2b86b821562f'; // Last.fm's grey star placeholder
     const norm = (s) => fold(s).replace(/\s*[([].*?[)\]]/g, '').replace(/\s+(feat|ft)\.?\s.*$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
     const leadArtist = (s) => norm((s || '').split(/,|&|\s+x\s+|\s+(?:feat|ft)\.?\s/i)[0]);
     const songKey = (title, artist) => `${leadArtist(artist)}|${norm(title)}`;
     const inPlaylist = new Map(tracks.map((t) => [songKey(t.title, t.artist), t]));
     const lookups = new Map();
-    const lastfmImg = (imgs) => [].concat(imgs || []).reverse().find((i) => i['#text'] && !i['#text'].includes(LASTFM_BLANK))?.['#text'] || '';
-
-    // Last.fm now answers only to keys whose owner has Pro (error 33): once it says so, it isn't asked again
-    let lastfmBlocked = false;
-    async function lastfm(method, params = {}) {
-        if (lastfmBlocked) throw new Error('Last.fm wants a Pro subscription for its API');
-        const q = new URLSearchParams({ method, format: 'json', user: CONFIG.lastfmUser, api_key: CONFIG.lastfmKey, ...params });
-        const res = await fetch(`https://ws.audioscrobbler.com/2.0/?${q}`, { cache: 'no-store' });
-        const body = await res.json();
-        if (body.error === 33) lastfmBlocked = true;
-        if (body.error) throw new Error(body.message || `Last.fm error ${body.error}`);
-        return body;
-    }
 
     // Apple's search is picky, so it tries "artist title" first, then the title alone
     function lookUp(item) {
@@ -1677,9 +1685,9 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) pollDiscord(); });
 
     // ---- live: what's on in Apple Music right now ------------------------------------------
-    // The newest scrobble from Last.fm: while a song is "now playing", a strip above the deck says
-    // so, with its cover and a button that plays it here (from the playlist, or Apple's preview).
-    // For a few minutes after it ends it says "Just played", then it goes.
+    // From the stole.cc Helper on the Mac (through Lanyard): while a song plays, a strip above the
+    // deck says so, with its cover and a button that plays it here (from the playlist, or Apple's
+    // preview). For a few minutes after it ends it says "Just played", then it goes.
 
     const liveEl = $('#live'), livePlay = $('#livePlay');
     let liveSong = null, liveSig = '';
@@ -1750,9 +1758,8 @@
         liveSync();
         findPlayable(item);  // ready for a click
     }
-    // two sources: the stole.cc Helper on the Mac (through Lanyard, exact and quick), else Last.fm
-    let fromHelper = null, fromLastfm = null;
-    const showLive = () => renderLive(fromHelper || fromLastfm);
+    let fromHelper = null;
+    const showLive = () => renderLive(fromHelper);
     liveFromLanyard = (kv) => {
         let m = null;
         try { m = kv.music ? JSON.parse(kv.music) : null; } catch { m = null; }
@@ -1771,28 +1778,6 @@
         }
         showLive();
     };
-    async function pollLive() {
-        if (document.hidden || lastfmBlocked) return;
-        try {
-            const body = await lastfm('user.getrecenttracks', { limit: 1 });
-            const t = [].concat(body.recenttracks?.track || [])[0];
-            fromLastfm = null;
-            if (t) {
-                const item = {
-                    title: t.name || '', artist: t.artist?.['#text'] || t.artist?.name || '',
-                    now: t['@attr']?.nowplaying === 'true', at: t.date?.uts ? t.date.uts * 1000 : Date.now(), img: lastfmImg(t.image),
-                };
-                if (item.now || Date.now() - item.at < 8 * 60 * 1000) fromLastfm = item;
-            }
-            showLive();
-        } catch { /* keep what's shown */ }
-    }
-    if (CONFIG.lastfmUser && CONFIG.lastfmKey) {
-        pollLive();
-        setInterval(pollLive, 30000);
-        document.addEventListener('visibilitychange', () => { if (!document.hidden) pollLive(); });
-    }
-
     // ---- recently played: from the stole.cc Helper, through Lanyard ------------------------
     // Last.fm wants Pro even for the recent tracks now, so the helper on the Mac writes what was
     // played next to the Discord status (see History in helper/main.swift): "recent", the newest

@@ -13,8 +13,8 @@
 // On top: the song's words in time (lyrics.js), a scene per song (the visualizer and colours you
 // chose for it come back with it), and a flash when the music drops.
 //
-// Without the helper: an audio input (BlackHole, or a microphone) through the Web Audio API, and the
-// song's name from Last.fm.
+// Without the helper on this Mac: an audio input (BlackHole, or a microphone) through the Web Audio
+// API, and the song from stole.cc's live status (the helper on another Mac writes it to Lanyard).
 
 import { createTerm } from '../term/engine.js';
 import { coverPalette } from '../term/palette.js';
@@ -23,7 +23,7 @@ import { createLyrics } from './lyrics.js';
 
 const HELPER = 'ws://127.0.0.1:47321';
 const DOWNLOAD = 'https://github.com/philnotx-web/cmdsite/releases/download/helper/stole-helper.zip';
-const LASTFM = { user: 'imsolost222', key: 'd7d05b5352f4a3571646f0768c53a46b' };
+const LANYARD = 'https://api.lanyard.rest/v1/users/832332232982528000';
 const STYLES = [['terrain', 'terrain'], ['ring', 'ring'], ['waves', 'waves'], ['orb', 'orb'], ['bars', 'bars'], ['viz', 'ascii']];
 const COLOURS = [['cover', 'Cover'], ['flip', 'Flipped'], ['mono', 'Mono']];
 
@@ -143,7 +143,7 @@ live.delay = Math.max(0, Math.min(0.5, (Number(store.get('stole:player:delay')) 
 
 const song = {
     state: 'off', title: '', artist: '', album: '', duration: 0, position: 0, at: performance.now(), id: '', volume: null,
-    from: 'none',  // 'helper' | 'lastfm' | 'none'
+    from: 'none',  // 'helper' | 'lanyard' | 'none'
 };
 const position = () => {
     const p = song.position + (song.state === 'playing' ? (performance.now() - song.at) / 1000 : 0);
@@ -248,7 +248,7 @@ let rememberScenes = store.get('stole:player:remember') !== 'off';
 const sceneKey = () => (song.title ? `${song.title}|${song.artist}`.toLowerCase() : '');
 function remember() {
     const key = sceneKey();
-    if (!rememberScenes || !key || song.from !== 'helper' && song.from !== 'lastfm') return;
+    if (!rememberScenes || !key || song.from !== 'helper' && song.from !== 'lanyard') return;
     scenes[key] = { style, colours, at: Date.now() };
     // the 400 newest are plenty
     const keys = Object.keys(scenes);
@@ -344,7 +344,7 @@ function connect() {
     ws.onopen = () => {
         helper = true; everConnected = true; tries = 0;
         live.reset();
-        stopLastfm();
+        stopLanyard();
         closePanel($('#setup'));
         refresh();
         report();
@@ -390,9 +390,9 @@ function connect() {
 }
 function retry() {
     tries++;
-    // quickly at first, then every few seconds; meanwhile Last.fm says what's playing
+    // quickly at first, then every few seconds; meanwhile stole.cc's live status says what's playing
     setTimeout(connect, tries < 10 ? 1500 : 4000);
-    if (tries === 2 && !helper && inputMode === 'none') startLastfm();
+    if (tries === 2 && !helper) startLanyard();
     if (tries === 2 && !everConnected && !sessionStorage.getItem('stole:player:setup-closed')) openPanel($('#setup'));
 }
 const send = (cmd, extra = {}) => { if (ws && helper && ws.readyState === 1) ws.send(JSON.stringify({ cmd, ...extra })); };
@@ -423,10 +423,11 @@ function setSong(m, from) {
         songSince = performance.now() / 1000;
         renderSong(true);
         if (!song.title) setArt('');
-        else if (from === 'lastfm' && m.image) setArt(m.image);
         // the helper sends the cover itself, right after (and asks for a look-up if it has none)
-        if (from === 'helper') ly.load(song); else ly.load({ title: '' });
-        ly.show(lyricsOn && from === 'helper');
+        else if (from === 'lanyard') lookupArt(song.title, song.artist).then((u) => { if (song.id === next.id) setArt(u); });
+        // the words: with the helper, or with the live status (it knows the place in the song too)
+        if (from === 'helper' || from === 'lanyard') ly.load(song); else ly.load({ title: '' });
+        ly.show(lyricsOn && (from === 'helper' || from === 'lanyard'));
         if (song.title) recall();
     } else {
         renderSong(false);
@@ -437,8 +438,8 @@ const songEl = $('#song');
 function renderSong(animate) {
     const apply = () => {
         const playing = song.state === 'playing', paused = song.state === 'paused';
-        $('#songState').textContent = song.from === 'lastfm'
-            ? (playing ? 'Now playing · Last.fm' : 'Last played · Last.fm')
+        $('#songState').textContent = song.from === 'lanyard'
+            ? (playing ? 'Now playing · on the Mac' : paused ? 'Paused · on the Mac' : 'Nothing playing')
             : playing ? 'Now playing' : paused ? 'Paused' : song.state === 'denied' ? 'Not allowed to ask Music' : 'Nothing playing';
         $('#songTitle').textContent = song.title || '—';
         const sub = $('#songSub');
@@ -480,7 +481,7 @@ function setArt(url) {
     });
 }
 
-// a cover from Apple's search, for songs the helper has none for (and for Last.fm)
+// a cover from Apple's search, for songs the helper has none for (and for the live status)
 const artCache = new Map();
 function lookupArt(title, artist) {
     const key = `${title}|${artist}`.toLowerCase();
@@ -504,25 +505,39 @@ function lookupArt(title, artist) {
     return p;
 }
 
-// ---- Last.fm, while there's no helper ------------------------------------------------------------------
+// ---- stole.cc's live status, while there's no helper here ---------------------------------------------
+// The helper on a Mac (with "Live auf stole.cc" on) writes what plays to Lanyard: title, artist, album,
+// the place in the song and when it said so. Read every ten seconds, it's enough for the name, the
+// cover, and roughly placed words.
 
-let lastfmTimer = 0;
-async function pollLastfm() {
+let lanyardTimer = 0, lanyardSig = '';
+async function pollLanyard() {
+    if (helper || document.hidden) return;
     try {
-        const q = new URLSearchParams({ method: 'user.getrecenttracks', user: LASTFM.user, api_key: LASTFM.key, format: 'json', limit: '1' });
-        const res = await fetch(`https://ws.audioscrobbler.com/2.0/?${q}`, { cache: 'no-store' });
-        const t = [].concat((await res.json())?.recenttracks?.track || [])[0];
-        if (!t || helper) return;
-        const playing = t['@attr']?.nowplaying === 'true';
-        const title = t.name || '', artist = t.artist?.['#text'] || t.artist?.name || '';
-        const image = [].concat(t.image || []).reverse().find((i) => i['#text'] && !i['#text'].includes('2a96cbd8b46e442fc41c2b86b821562f'))?.['#text'] || '';
-        setSong({ state: playing ? 'playing' : 'off', title, artist, album: t.album?.['#text'] || '', id: `${title}|${artist}`, image }, 'lastfm');
-        if (!image) lookupArt(title, artist).then((u) => { if (song.title === title) setArt(u); });
+        const body = await (await fetch(LANYARD, { cache: 'no-store' })).json();
+        if (helper) return;
+        let m = null;
+        try { m = JSON.parse(body?.data?.kv?.music || 'null'); } catch { m = null; }
+        let state = 'off';
+        if (m?.at && m.title) {
+            const age = Date.now() - m.at;
+            const left = Math.max(0, ((m.duration || 0) - (m.position || 0)) * 1000);
+            if (m.state === 'playing' && (age < 5 * 60e3 || age < left + 60e3)) state = 'playing';
+            else if (m.state === 'paused' && age < 30 * 60e3) state = 'paused';
+        }
+        const sig = state === 'off' ? 'off' : `${m.title}|${m.artist}|${state}|${m.at}`;
+        if (sig === lanyardSig) return;
+        lanyardSig = sig;
+        if (state === 'off') { if (song.from === 'lanyard') setSong({ state: 'off' }, 'lanyard'); }
+        else {
+            const position = (m.position || 0) + (state === 'playing' ? (Date.now() - m.at) / 1000 : 0);
+            setSong({ state, title: m.title, artist: m.artist, album: m.album, duration: m.duration, position, id: `${m.title}|${m.artist}` }, 'lanyard');
+        }
         refresh();
     } catch { /* offline: try again later */ }
 }
-function startLastfm() { if (!lastfmTimer) { pollLastfm(); lastfmTimer = setInterval(pollLastfm, 12000); } }
-function stopLastfm() { clearInterval(lastfmTimer); lastfmTimer = 0; }
+function startLanyard() { if (!lanyardTimer) { pollLanyard(); lanyardTimer = setInterval(pollLanyard, 10000); } }
+function stopLanyard() { clearInterval(lanyardTimer); lanyardTimer = 0; lanyardSig = ''; }
 
 // ---- an audio input, as the other way (BlackHole, a microphone) ------------------------------------------
 
@@ -549,7 +564,7 @@ async function useInput(deviceId) {
         const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
         sel.replaceChildren(...devices.map((d) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || 'Input'; o.selected = d.label === inputName; return o; }));
         sel.hidden = devices.length < 2;
-        if (!helper) startLastfm();
+        if (!helper) startLanyard();
         refresh();
     } catch {
         $('#inputBtn').textContent = 'No access to an input';
@@ -587,8 +602,8 @@ function refresh() {
         if (song.state === 'denied') { state = 'warn'; text = 'Allow the helper to control Music'; }
     } else if (inputMode === 'input') {
         state = 'on'; text = `Listening: ${inputName}`;
-    } else if (lastfmTimer) {
-        text = 'Not connected · Last.fm';
+    } else if (song.from === 'lanyard' && song.title) {
+        text = 'Not connected · song from the live status';
     }
     statusEl.dataset.state = state;
     statusText.textContent = text;
