@@ -2,7 +2,7 @@
 //
 // It always asks the network first, so what's live is what's shown: the copy it keeps of each page
 // and file is only for when there's no connection at all. Only this site's own files are kept;
-// covers, previews, Last.fm and the helper's socket go straight through. A new version of this file
+// covers, previews, Lanyard and the helper's socket go straight through. A new version of this file
 // takes over at once and drops what older versions kept.
 
 const CACHE = 'stole-v1';

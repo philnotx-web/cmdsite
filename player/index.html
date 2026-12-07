@@ -301,19 +301,6 @@
     </style>
 </head>
 <body>
-    <div class="ambient" aria-hidden="true"><img id="bgA" alt=""><img id="bgB" alt=""></div>
-    <div class="stage" id="stage" role="img" aria-label="A visualizer of what's playing"></div>
-    <div class="flash" id="flash" aria-hidden="true"></div>
-    <div class="scrim" aria-hidden="true"></div>
-
-    <!-- the song's words, in time (lyrics.js) -->
-    <div class="lyrics" id="lyrics" aria-live="off"><div class="ly-track"></div><p class="ly-note"></p></div>
-    <div class="hint" id="hint" role="status" aria-live="polite"></div>
-
-    <div class="rest" id="rest" aria-hidden="true">
-        <div><b>stole<em>.cc</em></b><p id="restText">Waiting for music</p></div>
-    </div>
-
     <header class="bar">
         <a class="mark" href="/">stole.cc<span>player</span></a>
         <div class="bar-end">
@@ -328,6 +315,22 @@
             </button>
         </div>
     </header>
+
+    <main>
+    <h1 class="sr-only">Player</h1>
+    <div class="ambient" aria-hidden="true"><img id="bgA" alt=""><img id="bgB" alt=""></div>
+    <div class="stage" id="stage" role="img" aria-label="A visualizer of what's playing"></div>
+    <div class="flash" id="flash" aria-hidden="true"></div>
+    <div class="scrim" aria-hidden="true"></div>
+
+    <!-- the song's words, in time (lyrics.js) -->
+    <div class="lyrics" id="lyrics" aria-live="off"><div class="ly-track"></div><p class="ly-note"></p></div>
+    <div class="hint" id="hint" role="status" aria-live="polite"></div>
+
+    <div class="rest" id="rest" aria-hidden="true">
+        <div><b>stole<em>.cc</em></b><p id="restText">Waiting for music</p></div>
+    </div>
+
 
     <section class="now" id="now" aria-live="polite">
         <div class="cover"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17.5a2.5 2.5 0 1 1-2-2.45V6.6l11-2.2v10.1a2.5 2.5 0 1 1-2-2.45V7.6l-7 1.4Z"/></svg><img id="artA" alt=""><img id="artB" alt=""></div>
@@ -352,6 +355,8 @@
         </button>
     </div>
 
+    </main>
+
     <!-- connecting the Mac: shown when the helper isn't there -->
     <section class="panel setup" id="setup" hidden aria-labelledby="setupH">
         <button class="x" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -365,7 +370,7 @@
         </ol>
         <div class="alt">
             <h3>Without the app</h3>
-            <p>Listen through an audio input instead: <b>BlackHole</b> (sound routed from the Mac) or a microphone. The song's name then comes from Last.fm.</p>
+            <p>Listen through an audio input instead: <b>BlackHole</b> (sound routed from the Mac) or a microphone. The song then comes from stole.cc's live status, if the app runs on another Mac with “Live auf stole.cc” on.</p>
             <div class="row">
                 <button class="btn" type="button" id="inputBtn">Use an audio input</button>
                 <select id="inputSel" hidden aria-label="Audio input"></select>
@@ -379,7 +384,7 @@
         <div class="set-row"><span>Sync</span>
             <span class="stepper"><button type="button" id="syncDown" aria-label="Earlier">−</button><output id="syncOut">0 ms</output><button type="button" id="syncUp" aria-label="Later">+</button></span>
         </div>
-        <p class="small">If the picture runs ahead of what you hear, add some delay. Wired speakers: about 0–30 ms; Bluetooth headphones: about 150–250 ms. Keys <kbd>[</kbd> <kbd>]</kbd>.</p>
+        <p class="small">If the picture runs ahead of what you hear, add some delay. Wired speakers: about 0–30 ms; Bluetooth headphones: about 150–250 ms. <span class="keys-only">Keys <kbd>[</kbd> <kbd>]</kbd>.</span></p>
         <div class="set-row"><span>Song info</span><button class="btn" type="button" id="infoBtn">Hide</button></div>
         <h3>Look</h3>
         <div class="set-row"><span>Colours</span><span class="segs" id="colourRow" role="group" aria-label="Colours"></span></div>
@@ -398,7 +403,7 @@
         </div>
         <h3>Help</h3>
         <div class="set-row"><span>Connect your Mac</span><button class="btn" type="button" id="helpBtn">Show</button></div>
-        <p class="small">Keys: <kbd>←</kbd> <kbd>→</kbd> visualizer · <kbd>Space</kbd> play/pause · <kbd>N</kbd> next · <kbd>P</kbd> previous · <kbd>L</kbd> lyrics · <kbd>C</kbd> colours · <kbd>I</kbd> song info · <kbd>F</kbd> full screen · <kbd>D</kbd> a drop, now</p>
+        <p class="small keys-only">Keys: <kbd>←</kbd> <kbd>→</kbd> visualizer · <kbd>Space</kbd> play/pause · <kbd>N</kbd> next · <kbd>P</kbd> previous · <kbd>L</kbd> lyrics · <kbd>C</kbd> colours · <kbd>I</kbd> song info · <kbd>F</kbd> full screen · <kbd>D</kbd> a drop, now</p>
     </section>
 
     <script type="module" src="player.js"></script>
