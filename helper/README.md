@@ -8,6 +8,9 @@ The app does three things:
   - On macOS 14.2 and later this uses Core Audio's process tap. It only needs the permission to record system audio.
   - On macOS 13 to 14.1 it uses ScreenCaptureKit, which needs the screen recording permission.
 - **It asks Apple Music what's playing:** title, artist, album, the position in the song and the cover.
+  - Each piece is asked for on its own, so one that Music won't give doesn't take the rest with it. When something fails, the menu says what Music answered.
+  - It also listens to the note Music sends the whole Mac on every new song, play and pause (`com.apple.Music.playerInfo`). That needs no permission and covers songs that aren't in the library.
+- **Prices for the player's side panel, in US dollars:** Bitcoin and Solana from CoinGecko, VWCE from Yahoo Finance (it trades in euros, so it is turned into dollars at the current rate), once a minute, only while a player has the panel on.
 - **It passes the page's buttons on to Apple Music:** next, previous and play/pause.
 
 The page talks to the app over a WebSocket on `127.0.0.1:47321`. Only pages from stole.cc and from the Mac itself may connect. On the same port, the app also serves the player page, fetched from stole.cc, to a browser on the same Mac.
