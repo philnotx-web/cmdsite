@@ -30,6 +30,8 @@
 //   from the page  {"cmd": "next"|"previous"|"playpause"}, {"cmd":"volume","value":0…100},
 //                  {"cmd":"state", "style", "lyrics", "info", "colours", "drops"}  (for the phone),
 //                  {"cmd":"remote","value":true|false}  (turns the phone remote on or off)
+//                  {"cmd":"quotes","value":true|false}  (prices for the side panel, once a minute while on)
+//   and back       {"type":"quotes", "at", "items": [{"id", "name", "price", "currency", "change", "spark"}]}
 //
 // Build: helper/build.sh (needs Xcode or its command line tools), or take the app the GitHub
 // workflow builds.
@@ -292,41 +294,73 @@ struct Track: Equatable {
     var duration: Double = 0, position: Double = 0
     var id = ""
     var volume = -1
+    var error = ""   // what Music wouldn't say, and why (shown in the menu and on the page)
 
     var json: [String: Any] {
         var j: [String: Any] = ["type": "track", "state": state, "title": title, "artist": artist, "album": album, "duration": duration, "position": position, "id": id]
         if volume >= 0 { j["volume"] = volume }
+        if !error.isEmpty { j["error"] = error }
         return j
     }
 }
 
 final class Music {
     private let US = "\u{1F}"  // between the fields of the answer
+    // Every piece is asked for on its own: one that Music won't give (a song streamed and not in the
+    // library, a radio station) doesn't take the others with it, and what went wrong is passed on.
     private lazy var nowScript = compile("""
-    if application "Music" is running then
-        set sep to character id 31
-        tell application "Music"
-            set st to player state as string
+    if application "Music" is not running then return "off"
+    set sep to character id 31
+    set st to ""
+    set v to -1
+    set nm to ""
+    set ar to ""
+    set al to ""
+    set d to 0
+    set pp to 0
+    set pid to ""
+    set err to ""
+    tell application "Music"
+        try
+            set st to (player state as text)
+        on error e number n
+            set err to err & "state " & n & ": " & e & ". "
+        end try
+        try
             set v to sound volume
-            if st is "stopped" then return "stopped" & sep & sep & sep & sep & sep & sep & sep & (v as string)
-            set t to current track
-            set d to 0
+        end try
+        if st is not "stopped" then
             try
-                set d to duration of t
+                set t to current track
+                try
+                    set nm to name of t
+                end try
+                try
+                    set ar to artist of t
+                end try
+                try
+                    set al to album of t
+                end try
+                try
+                    set d to duration of t
+                end try
+                try
+                    set pid to persistent ID of t
+                end try
+            on error e number n
+                set err to err & "track " & n & ": " & e & ". "
             end try
-            set al to ""
+            if nm is "" then
+                try
+                    set nm to current stream title
+                end try
+            end if
             try
-                set al to album of t
+                set pp to player position
             end try
-            set pid to ""
-            try
-                set pid to persistent ID of t
-            end try
-            return st & sep & (name of t) & sep & (artist of t) & sep & al & sep & (d as string) & sep & (player position as string) & sep & pid & sep & (v as string)
-        end tell
-    else
-        return "off"
-    end if
+        end if
+    end tell
+    return st & sep & nm & sep & ar & sep & al & sep & (d as text) & sep & (pp as text) & sep & pid & sep & (v as text) & sep & err
     """)
     private lazy var artScript = compile("""
     tell application "Music"
@@ -344,26 +378,85 @@ final class Music {
     /// What's playing now. Call on the main thread.
     func now() -> Track {
         var t = Track()
-        guard let script = nowScript else { return t }
+        guard let script = nowScript else { t.error = "AppleScript didn't compile"; return t }
         var error: NSDictionary?
         let result = script.executeAndReturnError(&error)
         if let error {
             let code = error[NSAppleScript.errorNumber] as? Int ?? 0
             // -1743: not allowed to control Music; -600: it quit while asked
             t.state = code == -1743 ? "denied" : "off"
+            t.error = "\(code): \(error[NSAppleScript.errorMessage] as? String ?? "")"
             return t
         }
-        let parts = (result.stringValue ?? "off").components(separatedBy: US)
-        t.state = parts[0]
+        let text = result.stringValue ?? "off"
+        if text == "off" { return t }
+        let parts = text.components(separatedBy: US)
+        let number = { (i: Int) -> Double in parts.count > i ? Double(parts[i].replacingOccurrences(of: ",", with: ".")) ?? 0 : 0 }
+        t.state = Music.state(parts[0])
+        if parts.count > 8 { t.error = parts[8].trimmingCharacters(in: .whitespaces) }
+        if t.error.contains("-1743") { t.state = "denied" }
         if parts.count >= 7, t.state != "stopped" {
             t.title = parts[1]
             t.artist = parts[2]
             t.album = parts[3]
-            t.duration = Double(parts[4].replacingOccurrences(of: ",", with: ".")) ?? 0
-            t.position = Double(parts[5].replacingOccurrences(of: ",", with: ".")) ?? 0
-            t.id = parts[6].isEmpty ? "\(t.title)|\(t.artist)" : parts[6]
+            t.duration = number(4)
+            t.position = number(5)
+            t.id = parts[6].isEmpty ? (t.title.isEmpty ? "" : "\(t.title)|\(t.artist)") : parts[6]
         }
-        if parts.count >= 8, let v = Int(parts[7]) { t.volume = v }
+        if parts.count >= 8, let v = Int(parts[7]), v >= 0 { t.volume = v }
+        return t
+    }
+
+    /// "playing", or the raw constant AppleScript sometimes hands back instead («constant ****kPSP»)
+    static func state(_ raw: String) -> String {
+        let s = raw.trimmingCharacters(in: .whitespaces)
+        if s.contains("kPSP") { return "playing" }
+        if s.contains("kPSp") { return "paused" }
+        if s.contains("kPSS") { return "stopped" }
+        if s.contains("kPSF") || s.contains("kPSR") { return "playing" }
+        switch s.lowercased() {
+        case "playing", "fast forwarding", "rewinding": return "playing"
+        case "paused": return "paused"
+        case "stopped": return "stopped"
+        case "": return "unknown"
+        default: return s.lowercased()
+        }
+    }
+
+    // ---- what Music tells everyone: every new song, every play and pause ----
+    // Music posts "com.apple.Music.playerInfo" to the whole Mac when that happens, with the song's
+    // name, artist, album, length and the state. It needs no permission and works for every song,
+    // in the library or not; only where in the song it is, it doesn't say (that's counted from then).
+
+    private(set) var told: (track: Track, at: Date)?
+
+    func listen(_ changed: @escaping () -> Void) {
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.Music.playerInfo"), object: nil, queue: .main) { [weak self] note in
+            guard let self, let info = note.userInfo else { return }
+            var t = Track()
+            t.state = Music.state((info["Player State"] as? String) ?? "")
+            t.title = (info["Name"] as? String) ?? ""
+            t.artist = (info["Artist"] as? String) ?? ""
+            t.album = (info["Album"] as? String) ?? ""
+            if let ms = info["Total Time"] as? NSNumber { t.duration = ms.doubleValue / 1000 }
+            if let pid = info["PersistentID"] as? NSNumber { t.id = String(format: "%016llX", pid.uint64Value) }
+            if t.id.isEmpty, !t.title.isEmpty { t.id = "\(t.title)|\(t.artist)" }
+            // where in the song: from the start for a new one, carried on for the same one
+            if let last = self.told, last.track.id == t.id, !t.id.isEmpty {
+                t.position = last.track.position + (last.track.state == "playing" ? Date().timeIntervalSince(last.at) : 0)
+            }
+            self.told = (t, Date())
+            changed()
+        }
+    }
+
+    /// What Music last told, carried on to now.
+    func toldNow() -> Track? {
+        guard var t = told?.track, let at = told?.at, !t.title.isEmpty else { return nil }
+        if t.state == "playing" {
+            t.position += Date().timeIntervalSince(at)
+            if t.duration > 0, t.position > t.duration + 5 { return nil }  // long over, and nothing since
+        }
         return t
     }
 
@@ -979,6 +1072,119 @@ final class History {
     }
 }
 
+// MARK: - prices, for the player's side panel (only while a page has it turned on)
+//
+// Bitcoin and Solana from CoinGecko, the Vanguard FTSE All-World (VWCE, on Xetra) from Yahoo Finance,
+// all in US dollars: VWCE trades in euros, so it's turned into dollars at the current rate (its change
+// over the day stays its own, in euros). Fetched here, not by the page: a browser isn't allowed to
+// read Yahoo's answers from another site.
+// Once a minute, while it's wanted:
+//   {"type":"quotes", "at": ms, "items": [{"id":"BTC", "name", "price", "currency", "change" (24h, %), "spark": [prices]}, …]}
+
+final class Quotes {
+    private(set) var last: [String: Any]?
+    private var timer: Timer?
+    var onUpdate: (([String: Any]) -> Void)?
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"]
+        return URLSession(configuration: config)
+    }()
+
+    var wanted: Bool { timer != nil }
+
+    /// Call on the main thread.
+    func want(_ on: Bool) {
+        if on, timer == nil {
+            fetch()
+            timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.fetch() }
+        } else if !on {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+
+    private static func finite(_ x: Any?) -> Double? {
+        guard let n = x as? NSNumber else { return nil }
+        let d = n.doubleValue
+        return d.isFinite ? d : nil
+    }
+
+    private func fetch() {
+        let group = DispatchGroup()
+        var crypto: [[String: Any]] = [], etf: [String: Any]?, eurusd: Double?
+        let lock = NSLock()
+
+        group.enter()
+        let cg = URL(string: "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=bitcoin,solana&sparkline=true&price_change_percentage=24h")!
+        session.dataTask(with: cg) { data, _, _ in
+            defer { group.leave() }
+            guard let data, let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+            var out: [[String: Any]] = []
+            for c in list {
+                guard let price = Quotes.finite(c["current_price"]) else { continue }
+                let symbol = ((c["symbol"] as? String) ?? "").uppercased()
+                var item: [String: Any] = ["id": symbol, "name": (c["name"] as? String) ?? symbol, "price": price, "currency": "USD"]
+                if let ch = Quotes.finite(c["price_change_percentage_24h"]) { item["change"] = ch }
+                if let spark = (c["sparkline_in_7d"] as? [String: Any])?["price"] as? [Any] {
+                    item["spark"] = Array(spark.compactMap { Quotes.finite($0) }.suffix(25))
+                }
+                out.append(item)
+            }
+            out.sort { ($0["id"] as? String ?? "") == "BTC" && ($1["id"] as? String ?? "") != "BTC" }
+            lock.lock(); crypto = out; lock.unlock()
+        }.resume()
+
+        group.enter()
+        let yf = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/VWCE.DE?range=1d&interval=15m")!
+        session.dataTask(with: yf) { data, _, _ in
+            defer { group.leave() }
+            guard let data, let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let result = ((root["chart"] as? [String: Any])?["result"] as? [Any])?.first as? [String: Any],
+                  let meta = result["meta"] as? [String: Any], let price = Quotes.finite(meta["regularMarketPrice"]) else { return }
+            var item: [String: Any] = ["id": "VWCE", "name": "FTSE All-World", "price": price, "currency": (meta["currency"] as? String) ?? "EUR"]
+            if let prev = Quotes.finite(meta["chartPreviousClose"]) ?? Quotes.finite(meta["previousClose"]), prev > 0 {
+                item["change"] = (price / prev - 1) * 100
+            }
+            if let quote = ((result["indicators"] as? [String: Any])?["quote"] as? [Any])?.first as? [String: Any],
+               let close = quote["close"] as? [Any] {
+                item["spark"] = close.compactMap { Quotes.finite($0) }
+            }
+            lock.lock(); etf = item; lock.unlock()
+        }.resume()
+
+        // the euro in dollars, for VWCE
+        group.enter()
+        let fx = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/EURUSD=X?range=1d&interval=1h")!
+        session.dataTask(with: fx) { data, _, _ in
+            defer { group.leave() }
+            guard let data, let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let result = ((root["chart"] as? [String: Any])?["result"] as? [Any])?.first as? [String: Any],
+                  let meta = result["meta"] as? [String: Any], let rate = Quotes.finite(meta["regularMarketPrice"]), rate > 0.5, rate < 2 else { return }
+            lock.lock(); eurusd = rate; lock.unlock()
+        }.resume()
+
+        group.notify(queue: .main) { [weak self] in
+            guard let self else { return }
+            var items = crypto
+            if var etf {
+                // into dollars, when the rate came; else as it is, in euros
+                if let rate = eurusd, (etf["currency"] as? String) == "EUR" {
+                    if let p = etf["price"] as? Double { etf["price"] = p * rate }
+                    if let spark = etf["spark"] as? [Double] { etf["spark"] = spark.map { $0 * rate } }
+                    etf["currency"] = "USD"
+                }
+                items.append(etf)
+            }
+            guard !items.isEmpty else { return }
+            let message: [String: Any] = ["type": "quotes", "at": Int(Date().timeIntervalSince1970 * 1000), "items": items]
+            self.last = message
+            self.onUpdate?(message)
+        }
+    }
+}
+
 // MARK: - the app
 
 final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -999,6 +1205,7 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let lanyard = Lanyard()
     private var published: (state: String, id: String, at: Date, position: Double)?
     private let history = History()
+    private let quotes = Quotes()
     private var heard = (id: "", seconds: 0.0, logged: false, position: 0.0)
     private var lastPoll = Date()
     private var indexSent = "", indexPieces = 0, indexDirty = true
@@ -1066,6 +1273,10 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.remote.broadcastJSON(state)
             case "remote":
                 self.setRemote((message["value"] as? Bool) ?? !self.remoteOn)
+            case "quotes":
+                let on = (message["value"] as? Bool) ?? true
+                self.quotes.want(on)
+                if on, let last = self.quotes.last { self.local.broadcastJSON(last) }
             default:
                 self.control(cmd, message["value"])
             }
@@ -1073,7 +1284,7 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         local.onCount = { [weak self] n in
             guard let self else { return }
             self.pages = n
-            if n == 0 { self.pageState = nil; self.remote.broadcastJSON(["type": "page", "connected": false]) }
+            if n == 0 { self.pageState = nil; self.remote.broadcastJSON(["type": "page", "connected": false]); self.quotes.want(false) }
         }
         local.start()
 
@@ -1120,8 +1331,10 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sender.resume()
         self.sender = sender
 
-        // what's playing, every second
+        // what's playing, every second, and at once when Music says something changed
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.poll(force: false) }
+        music.listen { [weak self] in self?.poll(force: true) }
+        quotes.onUpdate = { [weak self] message in self?.local.broadcastJSON(message) }
         poll(force: true)
 
         // what was played: Apple Music's library now and every half hour, the index out every ten minutes
@@ -1376,7 +1589,20 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // ---- Apple Music ----
 
     private func poll(force: Bool) {
-        let now = music.now()
+        var now = music.now()
+        // when the script couldn't name the song, what Music told everyone stands in (not when Music
+        // isn't running at all, or the helper isn't allowed to ask it)
+        if now.title.isEmpty, now.state != "denied", now.state != "off" || !now.error.isEmpty, let told = music.toldNow() {
+            let state = ["playing", "paused", "stopped"].contains(now.state) ? now.state : told.state
+            if state != "stopped" {
+                now.title = told.title; now.artist = told.artist; now.album = told.album
+                now.duration = now.duration > 0 ? now.duration : told.duration
+                now.position = now.position > 0 ? now.position : told.position
+                now.id = told.id
+                now.state = state
+            }
+        }
+        if !now.title.isEmpty { now.error = "" }
         let changed = now.state != track.state || now.id != track.id || now.title != track.title || now.volume != track.volume
         let moved = abs(now.position - track.position) > 0.01
         track = now
@@ -1420,12 +1646,14 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(info(soundLine))
         let musicLine: String
         switch track.state {
+        case "playing" where track.title.isEmpty, "paused" where track.title.isEmpty: musicLine = "Apple Music: \(track.state == "playing" ? "spielt" : "pausiert"), aber kein Titel lesbar"
         case "playing", "paused": musicLine = "\(track.state == "playing" ? "▶︎" : "❚❚") \(track.title) – \(track.artist)"
         case "denied": musicLine = "Apple Music: keine Berechtigung"
         case "stopped": musicLine = "Apple Music: gestoppt"
         default: musicLine = "Apple Music: nicht geöffnet"
         }
         menu.addItem(info(musicLine))
+        if !track.error.isEmpty { menu.addItem(info("Music sagt: \(track.error.prefix(90))")) }
         menu.addItem(info(local.error.map { "Server: \($0)" } ?? (pages == 1 ? "1 Seite verbunden" : "\(pages) Seiten verbunden")))
         menu.addItem(.separator())
 

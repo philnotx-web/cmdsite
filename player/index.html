@@ -19,194 +19,334 @@
     <link rel="modulepreload" href="../term/audio.js">
     <link rel="modulepreload" href="../term/terrain.js">
     <link rel="modulepreload" href="lyrics.js">
+    <link rel="modulepreload" href="backdrop.js">
+    <link rel="modulepreload" href="picker.js">
     <style>
-        /* a page for a second screen: the visualizer is the page, the song sits at its foot */
+        /* stole.cc/player: a page for a second screen. The visualizer is the page; the song sits at
+           its foot, the buttons in one quiet row at the top. Colours come from the song's cover, or
+           from a theme (backdrop.js), and everything that isn't the picture steps back when idle. */
         html, body { height: 100%; }
-        body { overflow: hidden; background: #08090c; }
-        :root { --c1: #7c4dff; --c2: #b05cff; --c3: #40e0ff; --glass: rgba(255, 255, 255, .06); --glass-line: rgba(255, 255, 255, .1); }
+        body { overflow: hidden; background: #07080a; -webkit-font-smoothing: antialiased; }
+        :root[data-theme] {
+            --c1: #7c4dff; --c2: #b05cff; --c3: #40e0ff;
+            --ink: #f5f5f7; --ink-2: rgba(245, 245, 247, .72); --ink-3: rgba(245, 245, 247, .5);
+            --hair: rgba(255, 255, 255, .09); --hair-2: rgba(255, 255, 255, .16);
+            --sheet: rgba(17, 17, 21, .78);
+            --pad: clamp(20px, 2.6vw, 40px);
+            --up: #3ecf8e; --down: #ff6b6b;
+        }
         body.idle { cursor: none; }
+        button { font: inherit; }
+        :focus-visible { outline: 2px solid rgba(255, 255, 255, .7); outline-offset: 2px; }
 
-        /* behind it all: the cover, huge and blurred, and glows in its colours */
-        .ambient { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-        .ambient img { position: absolute; inset: -20%; width: 140%; height: 140%; object-fit: cover; filter: blur(100px) saturate(1.6); opacity: 0; transition: opacity 1.6s var(--out); }
-        .ambient img.on { opacity: .2; }
+        /* ---- behind it all: the cover, huge and blurred, or a theme's backdrop ---- */
+        .ambient { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; transition: opacity 1.2s var(--out); }
+        .ambient img { position: absolute; inset: -20%; width: 140%; height: 140%; object-fit: cover; filter: blur(100px) saturate(1.5); opacity: 0; transition: opacity 1.6s var(--out); }
+        .ambient img.on { opacity: .22; }
         .ambient::after {
             content: '';
             position: absolute;
             inset: 0;
             background:
-                radial-gradient(55% 45% at 15% 95%, color-mix(in srgb, var(--c1) 14%, transparent), transparent 70%),
-                radial-gradient(50% 45% at 88% 10%, color-mix(in srgb, var(--c3) 10%, transparent), transparent 70%),
-                linear-gradient(to bottom, rgba(8, 9, 12, .35), rgba(8, 9, 12, .7));
+                radial-gradient(55% 45% at 12% 100%, color-mix(in srgb, var(--c1) 16%, transparent), transparent 70%),
+                radial-gradient(50% 45% at 90% 0%, color-mix(in srgb, var(--c3) 11%, transparent), transparent 70%),
+                linear-gradient(to bottom, rgba(7, 8, 10, .3), rgba(7, 8, 10, .72));
             transition: background 1.2s var(--out);
         }
+        .pbackdrop { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 1.2s var(--out); pointer-events: none; }
+        body.has-backdrop .pbackdrop { opacity: 1; }
+        body.has-backdrop .ambient { opacity: 0; }
 
-        .stage { position: fixed; inset: 0; z-index: 1; }
+        .stage { position: fixed; inset: 0; z-index: 1; transition: opacity .8s var(--out); }
         .stage .term-canvas { position: absolute; inset: 0; display: block; animation: fade-in 1.2s var(--out) both; transition: opacity .3s var(--out); }
         .stage .term-canvas.is-off { opacity: 0; transition-duration: .15s; }
         @keyframes fade-in { from { opacity: 0; } }
-        /* the foot darkens a little, so the song's name reads on any picture */
-        .scrim { position: fixed; inset: auto 0 0; height: 42vh; z-index: 2; pointer-events: none; background: linear-gradient(to top, rgba(8, 9, 12, .82), rgba(8, 9, 12, .35) 55%, transparent); }
+        /* the foot and the top darken a little, so words read on any picture */
+        .scrim { position: fixed; inset: auto 0 0; height: 46vh; z-index: 2; pointer-events: none; background: linear-gradient(to top, rgba(7, 8, 10, .82), rgba(7, 8, 10, .3) 55%, transparent); }
+        .scrim-top { position: fixed; inset: 0 0 auto; height: 120px; z-index: 2; pointer-events: none; background: linear-gradient(to bottom, rgba(7, 8, 10, .45), transparent); transition: opacity .6s var(--out); }
+        body.idle .scrim-top { opacity: 0; }
 
-        /* ---- the top: name, the visualizers, the state of the connection ---- */
+        /* ---- the top: the name and the connection, the visualizers, the tools ---- */
         .bar {
             position: fixed;
             inset: 0 0 auto;
             z-index: 4;
-            display: flex;
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
             align-items: center;
-            justify-content: space-between;
             gap: 16px;
-            padding: max(20px, env(safe-area-inset-top)) clamp(20px, 3vw, 44px) 0;
+            height: 72px;
+            padding: env(safe-area-inset-top) var(--pad) 0;
             transition: opacity .6s var(--out), transform .6s var(--out);
         }
-        .mark { font-size: 15px; font-weight: 650; letter-spacing: -.02em; color: var(--ink); text-decoration: none; }
-        .mark span { margin-left: 6px; font-weight: 400; color: var(--ink-3); }
-        .bar-end { display: flex; align-items: center; gap: 10px; }
-        .pill-row { display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
-        .pill-row button { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--ink-3); font-size: 13px; cursor: pointer; transition: color .2s var(--out), background .25s var(--out); }
-        .pill-row button:hover { color: var(--ink); }
-        .pill-row button[aria-pressed="true"] { color: var(--ink); background: rgba(255, 255, 255, .11); }
-        .chip {
+        .pbrand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+        .mark { font-size: 15px; font-weight: 600; letter-spacing: -.02em; color: var(--ink); text-decoration: none; white-space: nowrap; }
+        .mark span { color: var(--ink-3); }
+        .status {
             display: inline-flex;
             align-items: center;
             gap: 8px;
-            height: 36px;
-            padding: 0 14px;
+            min-width: 0;
+            height: 28px;
+            padding: 0 2px 0 14px;
             border: 0;
-            border-radius: 999px;
-            background: var(--glass);
-            box-shadow: inset 0 0 0 1px var(--glass-line);
-            -webkit-backdrop-filter: blur(16px);
-            backdrop-filter: blur(16px);
+            border-left: 1px solid var(--hair-2);
+            background: none;
             color: var(--ink-2);
-            font-size: 13px;
+            font-size: 12.5px;
             white-space: nowrap;
             cursor: pointer;
-            transition: color .2s var(--out), background .2s var(--out);
+            transition: color .2s var(--out);
         }
-        .chip:hover { color: var(--ink); background: rgba(255, 255, 255, .1); }
-        .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); flex: none; }
-        .chip[data-state="on"] i { background: #3ddc84; box-shadow: 0 0 10px #3ddc84; }
-        .chip[data-state="warn"] i { background: #f0b232; box-shadow: 0 0 10px #f0b232; }
-        .chip[data-state="search"] i { animation: blink 1.4s ease-in-out infinite; }
+        .status:hover { color: var(--ink); }
+        .status span { overflow: hidden; text-overflow: ellipsis; }
+        .status i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); flex: none; }
+        .status[data-state="on"] i { background: var(--up); box-shadow: 0 0 0 3px color-mix(in srgb, var(--up) 22%, transparent); }
+        .status[data-state="warn"] i { background: #f5b83d; box-shadow: 0 0 0 3px rgba(245, 184, 61, .22); }
+        .status[data-state="search"] i { animation: blink 1.4s ease-in-out infinite; }
         @keyframes blink { 50% { opacity: .25; } }
-        .round { width: 36px; padding: 0; justify-content: center; }
-        .round svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+        /* the visualizers: words, with a soft pill gliding to the chosen one */
+        .viz { position: relative; display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: rgba(255, 255, 255, .045); box-shadow: inset 0 0 0 1px var(--hair); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+        .viz button { position: relative; z-index: 1; height: 30px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--ink-3); font-size: 13px; font-weight: 500; letter-spacing: -.005em; cursor: pointer; transition: color .25s var(--out); }
+        .viz button:hover { color: var(--ink-2); }
+        .viz button[aria-pressed="true"] { color: var(--ink); }
+        .viz-ink { position: absolute; top: 4px; left: 0; height: 30px; width: 0; border-radius: 999px; background: rgba(255, 255, 255, .11); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); transition: transform .45s cubic-bezier(.22, 1, .36, 1), width .45s cubic-bezier(.22, 1, .36, 1); pointer-events: none; }
+
+        /* the tools: icons in one capsule */
+        .tools { justify-self: end; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px; background: rgba(255, 255, 255, .045); box-shadow: inset 0 0 0 1px var(--hair); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+        .tool { display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink-2); cursor: pointer; transition: color .2s var(--out), background .2s var(--out); }
+        .tool:hover { color: var(--ink); background: rgba(255, 255, 255, .07); }
+        .tool[aria-pressed="true"], .tool[aria-expanded="true"] { color: var(--ink); background: rgba(255, 255, 255, .12); }
+        .tool svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+        .tool-sep { width: 1px; height: 16px; margin: 0 4px; background: var(--hair-2); }
 
         /* ---- the song ---- */
         .now {
             position: fixed;
-            left: clamp(20px, 3vw, 44px);
-            bottom: max(clamp(22px, 4vh, 48px), env(safe-area-inset-bottom));
+            left: var(--pad);
+            bottom: max(clamp(24px, 4.4vh, 52px), env(safe-area-inset-bottom));
             z-index: 3;
             display: grid;
             grid-template-columns: auto minmax(0, 1fr);
             align-items: end;
-            gap: clamp(16px, 2vw, 28px);
-            width: min(860px, calc(100% - 340px));
+            gap: clamp(18px, 2vw, 28px);
+            width: min(900px, calc(100% - 2 * var(--pad) - 260px));
             transition: opacity .5s var(--out);
         }
-        .now.is-hidden { opacity: 0; }
-        .cover { position: relative; width: clamp(96px, 11vw, 168px); aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: rgba(255, 255, 255, .05); box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .7), inset 0 0 0 1px rgba(255, 255, 255, .08); }
+        .now.is-hidden { opacity: 0; pointer-events: none; }
+        .cover { position: relative; width: clamp(96px, 10vw, 148px); aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: rgba(255, 255, 255, .05); box-shadow: 0 28px 56px -18px rgba(0, 0, 0, .7), inset 0 0 0 1px rgba(255, 255, 255, .08); }
         .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .8s var(--out); }
         .cover img.on { opacity: 1; }
-        .cover svg { position: absolute; inset: 30%; width: 40%; height: 40%; fill: rgba(255, 255, 255, .18); }
-        .song { min-width: 0; padding-bottom: 4px; }
-        .song-state { font-size: 12px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 8px; }
-        .song-title { font-size: clamp(28px, 3.6vw, 56px); font-weight: 650; line-height: 1.04; letter-spacing: -.035em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .song-sub { margin-top: 8px; font-size: clamp(15px, 1.3vw, 20px); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .song-sub b { font-weight: 500; color: var(--ink); }
-        .prog { display: flex; align-items: center; gap: 12px; margin-top: 18px; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+        .cover::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); pointer-events: none; }
+        .cover svg { position: absolute; inset: 32%; width: 36%; height: 36%; fill: rgba(255, 255, 255, .16); }
+        .np-song { min-width: 0; padding-bottom: 2px; }
+        .np-state { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+        .np-eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 10px; }
+        .np-eq i { width: 2px; height: 3px; border-radius: 1px; background: var(--ink-2); }
+        body.is-playing .np-eq i { animation: np-eq-bar 1s ease-in-out infinite; background: var(--ink); }
+        body.is-playing .np-eq i:nth-child(2) { animation-delay: -.35s; }
+        body.is-playing .np-eq i:nth-child(3) { animation-delay: -.7s; }
+        @keyframes np-eq-bar { 0%, 100% { height: 3px; } 50% { height: 10px; } }
+        .np-title { margin: 0; font-size: clamp(30px, 3.4vw, 54px); font-weight: 600; line-height: 1.06; letter-spacing: -.035em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .np-sub { margin-top: 8px; font-size: clamp(15px, 1.25vw, 19px); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .np-sub b { font-weight: 500; color: var(--ink); }
+        .prog { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; max-width: 560px; margin-top: 20px; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
         .prog[hidden] { display: none; }
-        .track { position: relative; flex: 1; height: 3px; border-radius: 3px; background: rgba(255, 255, 255, .12); overflow: hidden; }
-        .track b { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--c1), var(--c3)); }
-        /* a new song: the old one slides away, the new one comes up */
-        .song.out { animation: song-out .35s var(--in-out) both; }
-        .song.in { animation: song-in .6s var(--out) both; }
-        @keyframes song-out { to { opacity: 0; transform: translateY(-10px); filter: blur(4px); } }
-        @keyframes song-in { from { opacity: 0; transform: translateY(14px); filter: blur(6px); } }
+        .track { position: relative; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, .14); overflow: hidden; }
+        .track b { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: inherit; background: var(--ink); }
+        .np-song.out { animation: song-out .35s var(--in-out) both; }
+        .np-song.in { animation: song-in .6s var(--out) both; }
+        @keyframes song-out { to { opacity: 0; transform: translateY(-8px); filter: blur(4px); } }
+        @keyframes song-in { from { opacity: 0; transform: translateY(12px); filter: blur(6px); } }
 
         /* ---- the buttons for the Mac's player ---- */
         .ctrls {
             position: fixed;
-            right: clamp(20px, 3vw, 44px);
-            bottom: max(clamp(26px, 4.4vh, 52px), env(safe-area-inset-bottom));
+            right: var(--pad);
+            bottom: max(clamp(28px, 4.8vh, 56px), env(safe-area-inset-bottom));
             z-index: 3;
             display: flex;
             align-items: center;
-            gap: 10px;
+            gap: 6px;
             transition: opacity .6s var(--out), transform .6s var(--out);
         }
         .ctrls[hidden] { display: none; }
-        .cbtn { display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); color: var(--ink); cursor: pointer; transition: transform .16s var(--out), background .2s var(--out); }
-        .cbtn svg { width: 22px; height: 22px; fill: currentColor; grid-area: 1 / 1; transition: opacity .16s var(--out), transform .24s var(--out); }
-        .cbtn:hover { background: rgba(255, 255, 255, .12); }
+        .cbtn { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink-2); cursor: pointer; transition: transform .16s var(--out), color .2s var(--out), background .2s var(--out); }
+        .cbtn svg { width: 22px; height: 22px; fill: currentColor; grid-area: 1 / 1; transition: opacity .18s var(--out), transform .26s var(--out); }
+        .cbtn:hover { color: var(--ink); background: rgba(255, 255, 255, .07); }
         .cbtn:active { transform: scale(.92); }
-        .cbtn.main { width: 64px; height: 64px; background: var(--ink); color: #0b0c10; box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .6); }
-        .cbtn.main:hover { background: #fff; transform: scale(1.05); }
-        .cbtn.main svg { width: 26px; height: 26px; }
-        .cbtn .i-pause { opacity: 0; transform: rotate(-90deg) scale(.6); }
+        .cbtn.main { width: 58px; height: 58px; margin: 0 4px; background: var(--ink); color: #0a0a0c; box-shadow: 0 12px 32px -12px rgba(0, 0, 0, .7); }
+        .cbtn.main:hover { background: #fff; color: #0a0a0c; transform: scale(1.04); }
+        .cbtn.main svg { width: 24px; height: 24px; }
+        .cbtn .i-pause { opacity: 0; transform: scale(.6); }
         .ctrls.is-playing .cbtn .i-pause { opacity: 1; transform: none; }
-        .ctrls.is-playing .cbtn .i-play { opacity: 0; transform: rotate(90deg) scale(.6); }
+        .ctrls.is-playing .cbtn .i-play { opacity: 0; transform: scale(.6); }
 
         /* idle: everything but the song and the picture goes away */
         body.idle .bar { opacity: 0; transform: translateY(-8px); pointer-events: none; }
         body.idle .ctrls { opacity: 0; transform: translateY(8px); pointer-events: none; }
 
-        /* nothing playing: the name in the middle */
+        /* nothing playing */
         .rest { position: fixed; inset: 0; z-index: 2; display: grid; place-items: center; pointer-events: none; text-align: center; transition: opacity .8s var(--out); }
         .rest.gone { opacity: 0; }
-        .rest p { font-size: 14px; color: var(--ink-3); letter-spacing: .02em; }
-        .rest b { display: block; margin-bottom: 10px; font-size: clamp(40px, 6vw, 84px); font-weight: 650; letter-spacing: -.04em; color: rgba(255, 255, 255, .9); }
-        .rest b em { font-style: normal; color: #5f6b78; }
+        .rest-mark { font-size: 13px; font-weight: 600; letter-spacing: -.01em; color: var(--ink-2); }
+        .rest-mark span { color: var(--ink-3); }
+        .rest h2 { margin: 14px 0 6px; font-size: clamp(26px, 2.6vw, 38px); font-weight: 600; letter-spacing: -.03em; color: var(--ink); }
+        .rest p { font-size: 14px; color: var(--ink-3); }
 
-        /* ---- panels: connecting the Mac, the settings ---- */
+        /* ---- sheets: the theme, the settings; the window for connecting the Mac ---- */
         .panel {
             position: fixed;
             z-index: 6;
-            width: min(500px, calc(100% - 32px));
-            padding: 26px;
+            width: min(480px, calc(100% - 32px));
+            padding: 24px;
             border-radius: 22px;
-            background: rgba(18, 19, 24, .78);
-            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09), 0 40px 100px -30px rgba(0, 0, 0, .8);
-            -webkit-backdrop-filter: blur(30px) saturate(1.4);
-            backdrop-filter: blur(30px) saturate(1.4);
-            animation: panel-in .45s var(--out) both;
+            background: var(--sheet);
+            box-shadow: inset 0 0 0 1px var(--hair), 0 40px 100px -30px rgba(0, 0, 0, .85);
+            -webkit-backdrop-filter: blur(40px) saturate(1.6);
+            backdrop-filter: blur(40px) saturate(1.6);
+            animation: panel-in .4s cubic-bezier(.22, 1, .36, 1) both;
         }
         .panel[hidden] { display: none; }
-        @keyframes panel-in { from { opacity: 0; transform: translateY(12px) scale(.98); } }
-        .setup { left: 50%; top: 50%; translate: -50% -50%; }
-        .settings { right: clamp(20px, 3vw, 44px); top: 72px; width: min(340px, calc(100% - 32px)); padding: 20px; }
-        .panel h2 { font-size: 20px; font-weight: 650; letter-spacing: -.02em; margin-bottom: 8px; }
+        @keyframes panel-in { from { opacity: 0; transform: translateY(-6px) scale(.985); } }
+        .setup { left: 50%; top: 50%; translate: -50% -50%; max-height: calc(100vh - 40px); overflow: auto; }
+        .sheet { right: var(--pad); top: 72px; width: min(368px, calc(100% - 32px)); max-height: calc(100vh - 96px); overflow: auto; padding: 20px 20px 16px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .15) transparent; }
+        .panel h2 { font-size: 17px; font-weight: 600; letter-spacing: -.015em; margin-bottom: 6px; }
+        .setup h2 { font-size: 22px; }
         .panel p { color: var(--ink-2); font-size: 14px; line-height: 1.55; }
         .panel .x { position: absolute; top: 14px; right: 14px; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--ink-3); cursor: pointer; }
         .panel .x:hover { background: rgba(255, 255, 255, .08); color: var(--ink); }
-        .panel .x svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+        .panel .x svg { width: 15px; height: 15px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; fill: none; }
+        .sheet h3 { margin: 22px 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+        .sheet h3:first-of-type { margin-top: 16px; }
+        .srow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; border-top: 1px solid var(--hair); font-size: 14px; }
+        h3 + .srow { border-top: 0; }
+        .srow > span:first-child { color: var(--ink-2); }
+        .snote { margin: -2px 0 6px; font-size: 12.5px !important; line-height: 1.5 !important; color: var(--ink-3) !important; }
         .steps { list-style: none; margin: 20px 0 0; padding: 0; display: grid; gap: 14px; counter-reset: s; }
         .steps li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; font-size: 14px; color: var(--ink-2); counter-increment: s; }
         .steps li::before { content: counter(s); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: rgba(255, 255, 255, .08); color: var(--ink); font-size: 12px; font-weight: 600; }
         .steps b { color: var(--ink); font-weight: 600; }
         .steps .btn { margin-top: 8px; }
-        .btn-solid { background: var(--ink); color: #0b0c10; border-color: var(--ink); }
-        .btn-solid:hover { background: #fff; color: #0b0c10; }
-        .local { margin-top: 18px; padding: 14px 16px; border-radius: 14px; background: rgba(255, 255, 255, .05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); font-size: 14px; color: var(--ink-2); }
+        .btn { height: 32px; padding: 0 14px; border: 1px solid var(--hair-2); border-radius: 999px; background: transparent; color: var(--ink); font-size: 13px; font-weight: 500; }
+        .btn:hover { background: rgba(255, 255, 255, .08); border-color: var(--hair-2); color: var(--ink); }
+        .btn-solid { background: var(--ink); color: #0a0a0c; border-color: var(--ink); }
+        .btn-solid:hover { background: #fff; color: #0a0a0c; border-color: #fff; }
+        .local { margin-top: 18px; padding: 14px 16px; border-radius: 14px; background: rgba(255, 255, 255, .05); box-shadow: inset 0 0 0 1px var(--hair); font-size: 14px; color: var(--ink-2); }
         .local .btn { margin-top: 10px; }
-        .local.is-first { background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18); }
-        .alt { margin-top: 22px; padding-top: 18px; border-top: 1px solid rgba(255, 255, 255, .08); }
+        .local.is-first { background: rgba(255, 255, 255, .08); box-shadow: inset 0 0 0 1px var(--hair-2); }
+        .alt { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--hair); }
         .alt h3 { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
-        .alt .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-        select { height: 34px; max-width: 100%; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 999px; background: transparent; color: var(--ink); font: inherit; font-size: 13px; }
+        .alt .row-btns { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+        select { height: 32px; max-width: 100%; padding: 0 10px; border: 1px solid var(--hair-2); border-radius: 999px; background: transparent; color: var(--ink); font: inherit; font-size: 13px; }
         select option { background: #15161a; }
-        .set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 14px; }
-        .set-row span { color: var(--ink-2); }
-        .stepper { display: inline-flex; align-items: center; gap: 4px; }
-        .stepper output { min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
-        .stepper button { width: 30px; height: 30px; border: 1px solid var(--line-2); border-radius: 50%; background: transparent; color: var(--ink); cursor: pointer; }
-        .stepper button:hover { background: rgba(255, 255, 255, .08); }
-        .small { margin-top: 12px; font-size: 12.5px !important; color: var(--ink-3) !important; }
-        kbd { padding: 1px 6px; border-radius: 5px; font: 500 11px/1.5 ui-monospace, Menlo, monospace; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-2); }
 
+        /* switches, steppers and segmented choices */
+        .switch { position: relative; width: 38px; height: 22px; padding: 0; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .16); cursor: pointer; flex: none; transition: background .25s var(--out); }
+        .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .4); transition: transform .3s cubic-bezier(.22, 1, .36, 1); }
+        .switch[aria-checked="true"] { background: var(--up); }
+        .switch[aria-checked="true"]::after { transform: translateX(16px); }
+        .stepper { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--hair-2); }
+        .stepper output { min-width: 58px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+        .stepper button { width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: var(--ink-2); cursor: pointer; font-size: 15px; }
+        .stepper button:hover { background: rgba(255, 255, 255, .08); color: var(--ink); }
+        .segs { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--hair-2); }
+        .seg { height: 28px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; color: var(--ink-3); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: color .2s var(--out), background .2s var(--out); }
+        .seg:hover { color: var(--ink); }
+        .seg[aria-pressed="true"] { background: rgba(255, 255, 255, .13); color: var(--ink); }
+        .keygrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin: 8px 0 4px; }
+        .keygrid div { display: flex; align-items: baseline; gap: 10px; }
+        .keygrid dt { min-width: 44px; font: 500 12px ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); }
+        .keygrid dd { margin: 0; font-size: 12.5px; color: var(--ink-3); }
+        kbd { padding: 1px 6px; border-radius: 5px; font: 500 11px/1.5 ui-monospace, Menlo, monospace; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--hair-2); }
+
+        /* the theme sheet: a card per theme, its colours, presets */
+        .tgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
+        .tcard { display: grid; gap: 7px; padding: 0; border: 0; background: none; color: var(--ink-2); font-size: 12px; font-weight: 500; text-align: left; cursor: pointer; }
+        .tcard i { display: block; aspect-ratio: 16 / 10; border-radius: 10px; background: #111; box-shadow: inset 0 0 0 1px var(--hair); transition: box-shadow .25s var(--out), transform .25s var(--out); }
+        .tcard:hover i { transform: translateY(-1px); }
+        .tcard[aria-pressed="true"] { color: var(--ink); }
+        .tcard[aria-pressed="true"] i { box-shadow: 0 0 0 2px #0f0f12, 0 0 0 3.5px var(--ink); }
+        .swatches { display: flex; gap: 10px; }
+        .swatch { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18), 0 2px 8px -2px rgba(0, 0, 0, .5); transition: transform .2s var(--out); }
+        .swatch:hover { transform: scale(1.08); }
+        .swatch[aria-expanded="true"] { box-shadow: 0 0 0 2px #0f0f12, 0 0 0 3.5px var(--ink); }
+        .presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 6px 0 4px; }
+        .preset { display: grid; gap: 6px; padding: 0; border: 0; background: none; color: var(--ink-3); font-size: 11.5px; cursor: pointer; text-align: left; }
+        .preset i { display: block; height: 22px; border-radius: 7px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
+        .preset:hover { color: var(--ink); }
+        .theme-colours[hidden] { display: none; }
+
+        /* the colour picker (picker.js) */
+        .picker { position: fixed; z-index: 8; width: 232px; padding: 12px; border-radius: 16px; background: rgba(22, 22, 27, .96); box-shadow: inset 0 0 0 1px var(--hair-2), 0 24px 60px -16px rgba(0, 0, 0, .8); -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px); }
+        .picker[hidden] { display: none; }
+        .pk-sv { position: relative; height: 148px; border-radius: 10px; cursor: crosshair; touch-action: none; background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(calc(var(--h, 0) * 1deg) 100% 50%)); }
+        .pk-hue { position: relative; height: 12px; margin-top: 12px; border-radius: 999px; cursor: pointer; touch-action: none; background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+        .pk-knob { position: absolute; width: 16px; height: 16px; border-radius: 50%; translate: -50% -50%; box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0, 0, 0, .5); pointer-events: none; }
+        .pk-hue .pk-knob { top: 50%; }
+        .pk-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+        .pk-swatch { width: 26px; height: 26px; border-radius: 8px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .15); flex: none; }
+        .pk-hex { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink); font: 500 13px ui-monospace, "SF Mono", Menlo, monospace; text-transform: uppercase; outline: none; }
+        .pk-hex:focus { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .4); }
+
+        /* ---- prices at the side ---- */
+        .markets {
+            position: fixed;
+            right: var(--pad);
+            top: 50%;
+            z-index: 3;
+            width: 232px;
+            translate: 0 -50%;
+            padding: 6px 16px;
+            border-radius: 18px;
+            background: rgba(14, 14, 18, .42);
+            box-shadow: inset 0 0 0 1px var(--hair);
+            -webkit-backdrop-filter: blur(24px) saturate(1.4);
+            backdrop-filter: blur(24px) saturate(1.4);
+            transition: opacity .5s var(--out), translate .5s var(--out);
+        }
+        .markets[hidden] { display: block; opacity: 0; translate: 16px -50%; pointer-events: none; visibility: hidden; transition: opacity .3s var(--out), translate .3s var(--out), visibility 0s .3s; }
+        .mk { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'sym price' 'name chg' 'spark spark'; gap: 2px 10px; padding: 14px 0 12px; border-top: 1px solid var(--hair); }
+        .mk:first-child { border-top: 0; }
+        .mk-sym { grid-area: sym; font-size: 13px; font-weight: 600; letter-spacing: .02em; }
+        .mk-name { grid-area: name; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .mk-price { grid-area: price; font-size: 14px; font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+        .mk-chg { grid-area: chg; justify-self: end; font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink-3); }
+        .mk-chg.up { color: var(--up); }
+        .mk-chg.down { color: var(--down); }
+        .mk-spark { grid-area: spark; width: 100%; height: 30px; margin-top: 8px; overflow: visible; }
+        .mk-spark path { fill: none; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+        .mk-foot { padding: 8px 0 10px; border-top: 1px solid var(--hair); font-size: 10.5px; letter-spacing: .02em; color: var(--ink-3); }
+        body.idle .markets { opacity: .85; }
+        body.with-markets .lyrics { right: calc(var(--pad) + 260px); }
+
+        /* what just changed, for a moment, at the top */
+        .phint { position: fixed; left: 50%; top: 84px; z-index: 5; translate: -50% -8px; padding: 8px 14px; border-radius: 999px; background: rgba(18, 18, 22, .78); box-shadow: inset 0 0 0 1px var(--hair); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); font-size: 13px; color: var(--ink); opacity: 0; pointer-events: none; transition: opacity .35s var(--out), translate .35s var(--out); white-space: nowrap; }
+        .phint.on { opacity: 1; translate: -50% 0; }
+
+        /* the phone as the remote */
+        .remote [data-show] { display: none; }
+        .remote[data-state="on"] [data-show~="on"], .remote[data-state="off"] [data-show~="off"], .remote[data-state="none"] [data-show~="none"] { display: block; }
+        .remote-qr { display: flex; gap: 14px; align-items: center; margin: 6px 0 10px; }
+        .remote-qr img { width: 108px; height: 108px; border-radius: 12px; background: #fff; padding: 6px; image-rendering: pixelated; flex: none; }
+        .remote-qr code { display: block; margin-top: 6px; font: 500 11.5px/1.4 ui-monospace, Menlo, monospace; color: var(--ink-2); word-break: break-all; }
+
+        /* a drop: a flash in the colours */
+        .flash { position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0; mix-blend-mode: screen;
+            background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--c3) 85%, white) 0%, color-mix(in srgb, var(--c1) 55%, transparent) 38%, transparent 72%); }
+
+        @media (max-width: 980px) { .viz { display: none; } .bar { grid-template-columns: 1fr auto; } .markets { display: none; } .now { width: calc(100% - 2 * var(--pad) - 200px); } }
+        @media (max-width: 640px) {
+            .status span { display: none; }
+            .now { width: calc(100% - 2 * var(--pad)); bottom: 112px; }
+            .lyrics { bottom: 40vh; }
+            .ctrls { left: 50%; right: auto; translate: -50% 0; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .np-song.out, .np-song.in, .panel { animation: none; }
+            .viz-ink { transition: none; }
+        }
         /* ---- the words, in time: the line being sung in the middle, the rest rolling past ---- */
         .lyrics {
             position: fixed;
@@ -269,52 +409,31 @@
         body.with-lyrics .stage { opacity: .5; transition: opacity .8s var(--out); }
         .stage { transition: opacity .8s var(--out); }
 
-        /* a drop: a flash in the cover's colours */
-        .flash { position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0; mix-blend-mode: screen;
-            background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--c3) 85%, white) 0%, color-mix(in srgb, var(--c1) 55%, transparent) 38%, transparent 72%); }
-
-        /* what just changed, for a moment, at the top */
-        .hint { position: fixed; left: 50%; top: 78px; z-index: 5; translate: -50% -8px; padding: 8px 14px; border-radius: 999px; background: rgba(18, 19, 24, .72); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); font-size: 13px; color: var(--ink); opacity: 0; pointer-events: none; transition: opacity .35s var(--out), translate .35s var(--out); white-space: nowrap; }
-        .hint.on { opacity: 1; translate: -50% 0; }
-
-        .chip[aria-pressed="true"] { color: var(--ink); background: rgba(255, 255, 255, .14); }
-        .segs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line-2); }
-        .seg { height: 28px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; color: var(--ink-3); font-size: 12.5px; cursor: pointer; }
-        .seg:hover { color: var(--ink); }
-        .seg[aria-pressed="true"] { background: rgba(255, 255, 255, .12); color: var(--ink); }
-        .settings { max-height: calc(100vh - 100px); overflow: auto; }
-        .settings h3 { margin: 20px 0 2px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
-        /* the phone as the remote */
-        .remote { margin-top: 10px; }
-        .remote [data-show] { display: none; }
-        .remote[data-state="on"] [data-show~="on"], .remote[data-state="off"] [data-show~="off"], .remote[data-state="none"] [data-show~="none"] { display: block; }
-        .remote-qr { display: flex; gap: 14px; align-items: center; margin-top: 10px; }
-        .remote-qr img { width: 112px; height: 112px; border-radius: 12px; background: #fff; padding: 6px; image-rendering: pixelated; flex: none; }
-        .remote-qr code { display: block; margin-top: 6px; font: 500 11.5px/1.4 ui-monospace, Menlo, monospace; color: var(--ink-2); word-break: break-all; }
-
-        @media (max-width: 760px) {
-            .pill-row { display: none; }
-            .now { width: calc(100% - 40px); bottom: 110px; }
-            .lyrics { bottom: 40vh; }
-            .ctrls { left: 50%; right: auto; translate: -50% 0; }
-        }
-        @media (prefers-reduced-motion: reduce) {
-            .song.out, .song.in, .panel { animation: none; }
-        }
     </style>
 </head>
 <body>
     <header class="bar">
-        <a class="mark" href="https://stole.cc/">stole.cc<span>player</span></a>
-        <div class="bar-end">
-            <nav class="pill-row" id="styles" aria-label="Visualizer"></nav>
-            <button class="chip" type="button" id="lyBtn" aria-pressed="false" title="Lyrics (L)">Lyrics</button>
-            <button class="chip" type="button" id="status" data-state="search"><i></i><span id="statusText">Looking for your Mac …</span></button>
-            <button class="chip round" type="button" id="setBtn" aria-label="Settings" title="Settings">
-                <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+        <div class="pbrand">
+            <a class="mark" href="https://stole.cc/">stole<span>.cc</span></a>
+            <button class="status" type="button" id="status" data-state="search"><i></i><span id="statusText">Looking for your Mac</span></button>
+        </div>
+        <nav class="viz" id="styles" aria-label="Visualizer"><span class="viz-ink" id="vizInk" aria-hidden="true"></span></nav>
+        <div class="tools">
+            <button class="tool" type="button" id="lyBtn" aria-pressed="false" aria-label="Lyrics" title="Lyrics (L)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/></svg>
             </button>
-            <button class="chip round" type="button" id="fsBtn" aria-label="Full screen (F)" title="Full screen (F)">
-                <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+            <button class="tool" type="button" id="mkBtn" aria-pressed="false" aria-label="Prices" title="Bitcoin, Solana, VWCE (M)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-5 4 3 7-8"/><path d="M15 7h5v5"/></svg>
+            </button>
+            <button class="tool" type="button" id="themeBtn" aria-expanded="false" aria-controls="themePanel" aria-label="Theme" title="Theme (T)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17Z" fill="currentColor" stroke="none"/></svg>
+            </button>
+            <button class="tool" type="button" id="setBtn" aria-expanded="false" aria-controls="settings" aria-label="Settings" title="Settings">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+            </button>
+            <span class="tool-sep" aria-hidden="true"></span>
+            <button class="tool" type="button" id="fsBtn" aria-label="Full screen" title="Full screen (F)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
             </button>
         </div>
     </header>
@@ -322,25 +441,26 @@
     <main>
     <h1 class="sr-only">Player</h1>
     <div class="ambient" aria-hidden="true"><img id="bgA" alt=""><img id="bgB" alt=""></div>
+    <canvas class="pbackdrop" id="backdrop" aria-hidden="true"></canvas>
     <div class="stage" id="stage" role="img" aria-label="A visualizer of what's playing"></div>
     <div class="flash" id="flash" aria-hidden="true"></div>
     <div class="scrim" aria-hidden="true"></div>
+    <div class="scrim-top" aria-hidden="true"></div>
 
     <!-- the song's words, in time (lyrics.js) -->
     <div class="lyrics" id="lyrics" aria-live="off"><div class="ly-track"></div><p class="ly-note"></p></div>
-    <div class="hint" id="hint" role="status" aria-live="polite"></div>
+    <div class="phint" id="hint" role="status" aria-live="polite"></div>
 
     <div class="rest" id="rest" aria-hidden="true">
-        <div><b>stole<em>.cc</em></b><p id="restText">Waiting for music</p></div>
+        <div><div class="rest-mark">stole<span>.cc</span> player</div><h2 id="restText">Waiting for music</h2><p id="restSub">Play something in Apple Music on your Mac.</p></div>
     </div>
-
 
     <section class="now" id="now" aria-live="polite">
         <div class="cover"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17.5a2.5 2.5 0 1 1-2-2.45V6.6l11-2.2v10.1a2.5 2.5 0 1 1-2-2.45V7.6l-7 1.4Z"/></svg><img id="artA" alt=""><img id="artB" alt=""></div>
-        <div class="song" id="song">
-            <div class="song-state" id="songState">Nothing playing</div>
-            <div class="song-title" id="songTitle">—</div>
-            <div class="song-sub" id="songSub"></div>
+        <div class="np-song" id="song">
+            <div class="np-state"><span class="np-eq" aria-hidden="true"><i></i><i></i><i></i></span><span id="songState">Nothing playing</span></div>
+            <h2 class="np-title" id="songTitle">—</h2>
+            <div class="np-sub" id="songSub"></div>
             <div class="prog" id="prog" hidden><span id="tCur">0:00</span><span class="track"><b id="tBar"></b></span><span id="tDur">0:00</span></div>
         </div>
     </section>
@@ -358,6 +478,11 @@
         </button>
     </div>
 
+    <!-- prices at the side: off unless turned on (M) -->
+    <aside class="markets" id="markets" hidden aria-label="Prices">
+        <div id="mkList"></div>
+        <div class="mk-foot" id="mkFoot">Loading prices …</div>
+    </aside>
     </main>
 
     <!-- connecting the Mac: shown when the helper isn't there -->
@@ -378,39 +503,59 @@
         <div class="alt">
             <h3>Without the app</h3>
             <p>Listen through an audio input instead: <b>BlackHole</b> (sound routed from the Mac) or a microphone. The song then comes from stole.cc's live status, if the app runs on another Mac with “Live auf stole.cc” on.</p>
-            <div class="row">
+            <div class="row-btns">
                 <button class="btn" type="button" id="inputBtn">Use an audio input</button>
                 <select id="inputSel" hidden aria-label="Audio input"></select>
             </div>
         </div>
     </section>
 
-    <section class="panel settings" id="settings" hidden aria-labelledby="setH">
+    <section class="panel sheet" id="themePanel" hidden aria-labelledby="themeH">
+        <button class="x" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <h2 id="themeH">Theme</h2>
+        <div class="tgrid" id="themeCards" role="group" aria-label="Theme"></div>
+        <div class="theme-colours" id="themeColours">
+            <h3>Colours</h3>
+            <div class="srow"><span>Pick your own</span><span class="swatches" id="swatches"></span></div>
+            <div class="presets" id="presets" role="group" aria-label="Colour presets"></div>
+        </div>
+        <h3>Visualizer</h3>
+        <div class="srow"><span>Colours</span><span class="segs" id="colourRow" role="group" aria-label="Visualizer colours"></span></div>
+        <p class="snote">From the song's cover, from the theme, the cover's turned round, or its main colour alone.</p>
+        <div class="srow"><span>On drops</span><span class="segs" id="dropRow" role="group" aria-label="On drops"></span></div>
+        <div class="srow"><span>A scene per song</span><button class="switch" type="button" role="switch" id="rememberBtn" aria-checked="true" aria-label="A scene per song"></button></div>
+        <p class="snote">The visualizer and colours you pick while a song plays come back the next time it plays.</p>
+    </section>
+
+    <section class="panel sheet" id="settings" hidden aria-labelledby="setH">
         <button class="x" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
         <h2 id="setH">Settings</h2>
-        <div class="set-row"><span>Sync</span>
+        <h3>Picture</h3>
+        <div class="srow"><span>Song info</span><button class="switch" type="button" role="switch" id="infoBtn" aria-checked="true" aria-label="Song info"></button></div>
+        <div class="srow"><span>Prices at the side</span><button class="switch" type="button" role="switch" id="mkSwitch" aria-checked="false" aria-label="Prices at the side"></button></div>
+        <div class="srow"><span>Sync</span>
             <span class="stepper"><button type="button" id="syncDown" aria-label="Earlier">−</button><output id="syncOut">0 ms</output><button type="button" id="syncUp" aria-label="Later">+</button></span>
         </div>
-        <p class="small">If the picture runs ahead of what you hear, add some delay. Wired speakers: about 0–30 ms; Bluetooth headphones: about 150–250 ms. <span class="keys-only">Keys <kbd>[</kbd> <kbd>]</kbd>.</span></p>
-        <div class="set-row"><span>Song info</span><button class="btn" type="button" id="infoBtn">Hide</button></div>
-        <h3>Look</h3>
-        <div class="set-row"><span>Colours</span><span class="segs" id="colourRow" role="group" aria-label="Colours"></span></div>
-        <div class="set-row"><span>A scene per song</span><button class="btn" type="button" id="rememberBtn" aria-pressed="true">On</button></div>
-        <p class="small">The visualizer and colours you pick while a song plays come back the next time it plays.</p>
-        <div class="set-row"><span>On drops</span><span class="segs" id="dropRow" role="group" aria-label="On drops"></span></div>
+        <p class="snote">If the picture runs ahead of what you hear (Bluetooth headphones: about 150–250 ms), hold it back a little. <span class="keys-only">Keys <kbd>[</kbd> <kbd>]</kbd>.</span></p>
         <h3>Phone</h3>
         <div class="remote" id="remoteBox" data-state="none">
-            <p class="small" data-show="none">With the helper running, your phone can be the remote: skip, pause, the volume, the visualizer, the lyrics.</p>
-            <div data-show="off"><div class="set-row"><span>Phone as remote</span><button class="btn" type="button" id="remoteOn">Turn on</button></div>
-                <p class="small">The helper then serves a remote on your home network. The phone needs to be on the same Wi-Fi.</p></div>
+            <p class="snote" data-show="none">With the app running, your phone can be the remote: skip, pause, the volume, the visualizer, the lyrics.</p>
+            <div data-show="off"><div class="srow"><span>Phone as remote</span><button class="switch" type="button" role="switch" id="remoteOn" aria-checked="false" aria-label="Phone as remote"></button></div>
+                <p class="snote">The app then serves a remote on your home network. The phone needs to be on the same Wi-Fi.</p></div>
             <div data-show="on">
-                <div class="remote-qr"><img id="remoteQr" alt="QR code for the remote"><div><p>Scan with your phone's camera.</p><code id="remoteUrl"></code><p class="small" id="remotePhones"></p></div></div>
-                <div class="set-row"><span>Phone as remote</span><button class="btn" type="button" id="remoteOff">Turn off</button></div>
+                <div class="srow"><span>Phone as remote</span><button class="switch" type="button" role="switch" id="remoteOff" aria-checked="true" aria-label="Phone as remote"></button></div>
+                <div class="remote-qr"><img id="remoteQr" alt="QR code for the remote"><div><p>Scan with your phone's camera.</p><code id="remoteUrl"></code><p class="snote" id="remotePhones"></p></div></div>
             </div>
         </div>
         <h3>Help</h3>
-        <div class="set-row"><span>Connect your Mac</span><button class="btn" type="button" id="helpBtn">Show</button></div>
-        <p class="small keys-only">Keys: <kbd>←</kbd> <kbd>→</kbd> visualizer · <kbd>Space</kbd> play/pause · <kbd>N</kbd> next · <kbd>P</kbd> previous · <kbd>L</kbd> lyrics · <kbd>C</kbd> colours · <kbd>I</kbd> song info · <kbd>F</kbd> full screen · <kbd>D</kbd> a drop, now</p>
+        <div class="srow"><span>Connect your Mac</span><button class="btn" type="button" id="helpBtn">Show</button></div>
+        <dl class="keygrid keys-only">
+            <div><dt>← →</dt><dd>Visualizer</dd></div><div><dt>Space</dt><dd>Play, pause</dd></div>
+            <div><dt>N · P</dt><dd>Next, previous</dd></div><div><dt>L</dt><dd>Lyrics</dd></div>
+            <div><dt>M</dt><dd>Prices</dd></div><div><dt>T</dt><dd>Theme</dd></div>
+            <div><dt>C</dt><dd>Colours</dd></div><div><dt>I</dt><dd>Song info</dd></div>
+            <div><dt>F</dt><dd>Full screen</dd></div><div><dt>D</dt><dd>A drop, now</dd></div>
+        </dl>
     </section>
 
     <script type="module" src="player.js"></script>

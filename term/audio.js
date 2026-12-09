@@ -2,6 +2,7 @@
 //
 //   const a = reader();
 //   a.update(g);            // once a frame: reads the analyser that term.setAudio was given
+//                           // (g.audio.quick > 1: rises that much faster, for sound that comes late)
 //   a.bands(levels);        // fills a Float32Array with that many bands, bass first, 0..1, eased
 //   a.bass, a.mid, a.high   // energy in each range, 0..1
 //   a.loud                  // all of it together, 0..1
@@ -24,7 +25,7 @@
 const DEFAULT = { low: [124, 77, 255], mid: [176, 92, 255], high: [64, 224, 255], w: [1 / 3, 1 / 3, 1 / 3] };  // violet to cyan
 
 export function reader(defaults = DEFAULT) {
-    let freq = null, time = null, hz = 23.4, bassAvg = 0, lastBeat = 0, now = 0, dt = 0.016;
+    let freq = null, time = null, hz = 23.4, bassAvg = 0, lastBeat = 0, now = 0, dt = 0.016, quick = 1;
     const SH = 16, shape = new Float32Array(SH), fast = new Float32Array(SH), slow = new Float32Array(SH);
     let novAvg = 0.08, lastTurn = -9, centHome = 0.5, jump = 0, warm = 0;
     const wave = new Float32Array(512);
@@ -49,6 +50,9 @@ export function reader(defaults = DEFAULT) {
             const au = g.audio || {}, an = au.analyser;
             dt = g.reduce ? 1 : Math.min(0.05, g.dt || 0.016);
             now = g.now;
+            // live sound from elsewhere (the Mac, through the helper) arrives a little late already:
+            // there the rises are quicker, so the picture doesn't trail the ear further
+            quick = au.quick || 1;
             a.playing = !!(au.playing && an);
             a.live = ease(a.live, a.playing ? 1 : 0, 4, 2.5);
             if (an) {
@@ -59,9 +63,9 @@ export function reader(defaults = DEFAULT) {
             }
             const L = a.live;
             const idle = (k) => Math.max(0, 0.12 + 0.08 * Math.sin(now * (1.1 + k) + k * 3)) * (1 - L);
-            a.bass = ease(a.bass, avg(35, 140) * L + idle(0), 22, 7);
-            a.mid = ease(a.mid, avg(250, 2000) * L + idle(1), 18, 6);
-            a.high = ease(a.high, avg(3000, 12000) * 1.6 * L + idle(2) * 0.6, 18, 6);
+            a.bass = ease(a.bass, avg(35, 140) * L + idle(0), 22 * quick, 7);
+            a.mid = ease(a.mid, avg(250, 2000) * L + idle(1), 18 * quick, 6);
+            a.high = ease(a.high, avg(3000, 12000) * 1.6 * L + idle(2) * 0.6, 18 * quick, 6);
             a.loud = Math.min(1, (a.bass + a.mid + a.high) / 2.2);
             // a kick: the bass jumping well over its own recent average
             bassAvg += (a.bass - bassAvg) * (1 - Math.exp(-dt * 1.6));
@@ -121,7 +125,7 @@ export function reader(defaults = DEFAULT) {
                 let v = raw(lo, hi);
                 v = Math.max(0, (v - 0.1) / 0.9) ** 1.4 * (0.82 + 0.36 * (i / n));  // a little lift for the highs
                 const idle = (0.1 + 0.07 * Math.sin(now * 1.4 - i * 0.3) + 0.04 * Math.sin(now * 2.7 + i * 0.8)) * (1 - L);
-                out[i] = ease(out[i], Math.max(0, Math.min(1, v * L + idle)), up, down);
+                out[i] = ease(out[i], Math.max(0, Math.min(1, v * L + idle)), up * quick, down);
             }
             return out;
         },

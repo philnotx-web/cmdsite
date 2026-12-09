@@ -20,6 +20,8 @@ import { createTerm } from '../term/engine.js';
 import { coverPalette } from '../term/palette.js';
 import { reader } from '../term/audio.js';
 import { createLyrics } from './lyrics.js';
+import { createBackdrop, hexToRgb } from './backdrop.js';
+import { createPicker } from './picker.js';
 
 const HELPER = 'ws://127.0.0.1:47321';
 const DOWNLOAD = 'https://github.com/philnotx-web/cmdsite/releases/download/helper/stole-helper.zip';
@@ -31,7 +33,7 @@ const onThisMac = location.port === '47321' && /^(127\.0\.0\.1|localhost)$/.test
 const safari = /Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS/.test(navigator.userAgent);
 const LANYARD = 'https://api.lanyard.rest/v1/users/832332232982528000';
 const STYLES = [['terrain', 'terrain'], ['ring', 'ring'], ['waves', 'waves'], ['orb', 'orb'], ['bars', 'bars'], ['viz', 'ascii']];
-const COLOURS = [['cover', 'Cover'], ['flip', 'Flipped'], ['mono', 'Mono']];
+const COLOURS = [['cover', 'Cover'], ['theme', 'Theme'], ['flip', 'Flipped'], ['mono', 'Mono']];
 
 const $ = (s) => document.querySelector(s);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -65,7 +67,9 @@ class LiveAnalyser {
     constructor() {
         this.fftSize = 2048;
         this.frequencyBinCount = 1024;
-        this.smoothingTimeConstant = 0.72;
+        // less smoothing than the browser's own analyser (0.72): this sound comes from the Mac a few
+        // milliseconds late already, and every frame of smoothing puts the picture further behind the ear
+        this.smoothingTimeConstant = 0.45;
         this.minDecibels = -100;
         this.maxDecibels = -30;
         this.context = { sampleRate: 48000 };
@@ -168,7 +172,7 @@ const fakeAudio = {
 
 // ---- the visualizer -----------------------------------------------------------------------------
 
-const termAudio = { analyser: null, audio: fakeAudio, playing: false, track: null, palette: null };
+const termAudio = { analyser: null, audio: fakeAudio, playing: false, track: null, palette: null, quick: 1 };
 const stage = $('#stage');
 const term = createTerm(stage, { reduceMotion, transparent: true });
 term.setAudio(termAudio);
@@ -190,6 +194,7 @@ async function show(s, { manual = false } = {}) {
     if (!STYLES.some(([x]) => x === s)) return;
     style = s;
     for (const b of pills.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.style === s));
+    placeVizInk();
     if (manual) { store.set('stole:player:style', s); remember(); }
     report();
     if (switching || shown === s) return;
@@ -204,22 +209,144 @@ async function show(s, { manual = false } = {}) {
         if (style !== shown) show(style);  // another was asked for meanwhile
     }
 }
+// the soft pill under the chosen visualizer glides to it
+const vizInk = $('#vizInk');
+function placeVizInk() {
+    const b = pills.querySelector('button[aria-pressed="true"]');
+    if (!b || !b.offsetWidth) return;
+    vizInk.style.width = `${b.offsetWidth}px`;
+    vizInk.style.transform = `translateX(${b.offsetLeft}px)`;
+}
+addEventListener('resize', placeVizInk);
+document.fonts?.ready.then(placeVizInk);
 const step = (d, opts) => { const i = STYLES.findIndex(([s]) => s === style); show(STYLES[(i + d + STYLES.length) % STYLES.length][0], opts); };
 show(style);
 
-// ---- colours: the cover's, the other way round, or only its main colour ----------------------------------
+// ---- themes: what's behind the visualizer ------------------------------------------------------------
+// "Cover": the song's cover, huge and blurred, as before. The others are drawn by backdrop.js in
+// colours of their own, which can be picked (picker.js) or taken from a preset; each theme keeps
+// its own. The visualizer can take its colours from the theme too (Colours: Theme).
+
+const THEMES = [
+    { id: 'cover', name: 'Cover' },
+    { id: 'gradient', name: 'Gradient', colours: ['#ff5f6d', '#ffb36b', '#7b5cff', '#18c8ff'] },
+    { id: 'aurora', name: 'Aurora', colours: ['#081a33', '#3dffb8', '#2bb4ff', '#b06bff'] },
+    { id: 'silk', name: 'Silk', colours: ['#140a26', '#5b2bd1', '#ff4f9a', '#ffcf6b'] },
+    { id: 'midnight', name: 'Midnight', colours: ['#3d5afe', '#00bfa5', '#000000', '#000000'] },
+];
+const PRESETS = [
+    ['Sunset', ['#ff5f6d', '#ffc371', '#ff8a5b', '#6a3093']],
+    ['Ocean', ['#0f2c3f', '#1f6f8b', '#00c6ff', '#0072ff']],
+    ['Neon', ['#ff2bd6', '#3a2bff', '#00f5d4', '#fee440']],
+    ['Rose', ['#ffafbd', '#ffc3a0', '#c06c84', '#6c5b7b']],
+    ['Mint', ['#0b8457', '#3bb78f', '#a8ff78', '#78ffd6']],
+    ['Ember', ['#2b0a1f', '#7a0e0e', '#ff4e00', '#ec9f05']],
+    ['Ice', ['#dbe9ff', '#9cc3ff', '#5f8de8', '#b6fbff']],
+    ['Mono', ['#1c1c1e', '#48484a', '#8e8e93', '#e5e5ea']],
+];
+const backdrop = createBackdrop($('#backdrop'), { reduceMotion });
+const picker = createPicker();
+let theme = THEMES.some((t) => t.id === store.get('stole:player:theme')) ? store.get('stole:player:theme') : 'cover';
+let themeColours = {};
+try { themeColours = JSON.parse(store.get('stole:player:theme-colours') || '{}') || {}; } catch { themeColours = {}; }
+const coloursOf = (id) => {
+    const t = THEMES.find((x) => x.id === id);
+    const own = themeColours[id];
+    return Array.isArray(own) && own.length === 4 && own.every((c) => /^#[0-9a-f]{6}$/i.test(c)) ? own : t?.colours || [];
+};
+// the theme's colours for the visualizer: the three that carry the picture (not the dark sky)
+function themePalette() {
+    if (theme === 'cover') return null;
+    const c = coloursOf(theme).map(hexToRgb);
+    const [low, mid, high] = theme === 'aurora' ? [c[1], c[2], c[3]] : theme === 'midnight' ? [c[0], c[1], c[0].map((x, i) => (x + c[1][i]) / 2)] : [c[0], c[1], c[2]];
+    return { low, mid, high, w: [1 / 3, 1 / 3, 1 / 3] };
+}
+const cardBackground = (id, c) => ({
+    cover: 'radial-gradient(70% 90% at 20% 100%, #7c4dff66, transparent 70%), radial-gradient(70% 80% at 90% 0%, #40e0ff55, transparent 70%), #121218',
+    gradient: `radial-gradient(60% 80% at 20% 30%, ${c[0]}, transparent 70%), radial-gradient(60% 80% at 80% 70%, ${c[1]}, transparent 70%), radial-gradient(50% 70% at 60% 10%, ${c[2]}, transparent 70%), ${c[3]}`,
+    aurora: `radial-gradient(90% 40% at 50% 55%, ${c[1]}aa, transparent 70%), radial-gradient(70% 30% at 40% 40%, ${c[2]}88, transparent 70%), radial-gradient(60% 30% at 70% 35%, ${c[3]}77, transparent 70%), ${c[0]}`,
+    silk: `conic-gradient(from 210deg at 60% 60%, ${c[0]}, ${c[1]}, ${c[2]}, ${c[3]}, ${c[1]}, ${c[0]})`,
+    midnight: `radial-gradient(80% 70% at 15% 105%, ${c[0]}55, transparent 70%), radial-gradient(60% 60% at 95% -5%, ${c[1]}33, transparent 70%), #050507`,
+}[id]);
+
+const cardsEl = $('#themeCards'), swatchesEl = $('#swatches'), presetsEl = $('#presets');
+for (const t of THEMES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tcard';
+    b.dataset.theme = t.id;
+    b.innerHTML = `<i aria-hidden="true"></i><span>${t.name}</span>`;
+    b.addEventListener('click', () => setTheme(t.id, { manual: true }));
+    cardsEl.appendChild(b);
+}
+for (let i = 0; i < 4; i++) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'swatch';
+    b.setAttribute('aria-label', `Colour ${i + 1}`);
+    b.setAttribute('aria-expanded', 'false');
+    b.addEventListener('click', () => {
+        for (const s of swatchesEl.children) s.setAttribute('aria-expanded', 'false');
+        b.setAttribute('aria-expanded', 'true');
+        picker.open(b, coloursOf(theme)[i], (hex) => {
+            const list = [...coloursOf(theme)];
+            list[i] = hex;
+            setThemeColours(list);
+        });
+    });
+    swatchesEl.appendChild(b);
+}
+for (const [name, list] of PRESETS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'preset';
+    b.innerHTML = `<i aria-hidden="true" style="background: linear-gradient(90deg, ${list.join(', ')})"></i><span>${name}</span>`;
+    b.addEventListener('click', () => { setThemeColours([...list]); say(`Colours: ${name}`); });
+    presetsEl.appendChild(b);
+}
+function paintThemeSheet() {
+    for (const b of cardsEl.children) {
+        b.setAttribute('aria-pressed', String(b.dataset.theme === theme));
+        b.firstChild.style.background = cardBackground(b.dataset.theme, coloursOf(b.dataset.theme));
+    }
+    $('#themeColours').hidden = theme === 'cover';
+    coloursOf(theme).forEach((c, i) => { if (swatchesEl.children[i]) swatchesEl.children[i].style.background = c; });
+}
+function applyTheme() {
+    document.body.classList.toggle('has-backdrop', theme !== 'cover' && backdrop.ok);
+    if (theme === 'cover') backdrop.stop(); else backdrop.set(theme, coloursOf(theme));
+    paintThemeSheet();
+    applyColours();
+}
+function setTheme(id, { manual = false } = {}) {
+    if (!THEMES.some((t) => t.id === id)) return;
+    theme = id;
+    store.set('stole:player:theme', id);
+    applyTheme();
+    if (manual) say(`Theme: ${THEMES.find((t) => t.id === id).name}`);
+}
+function setThemeColours(list) {
+    if (theme === 'cover') return;
+    themeColours[theme] = list;
+    store.set('stole:player:theme-colours', JSON.stringify(themeColours));
+    applyTheme();
+}
+
+// ---- colours: the cover's, the theme's, the other way round, or only its main colour ----------------------------------
 
 let colours = COLOURS.some(([c]) => c === store.get('stole:player:colours')) ? store.get('stole:player:colours') : 'cover';
 let coverPal = null;
 const shade = (c, k) => (k < 1 ? c.map((x) => x * k) : c.map((x) => x + (255 - x) * (k - 1)));
 function paletteFor(p, mode) {
+    if (mode === 'theme') return themePalette() || p;
     if (!p) return p;
     if (mode === 'flip') return { ...p, low: p.high, high: p.low, w: [p.w[2], p.w[1], p.w[0]] };
     if (mode === 'mono') return { ...p, low: shade(p.low, 0.72), mid: p.low, high: shade(p.low, 1.45), w: [0.45, 0.35, 0.2] };
     return p;
 }
 function applyColours() {
-    const p = paletteFor(coverPal, colours);
+    // without a cover yet (or with none), a theme lends its colours
+    const p = paletteFor(coverPal, colours) || themePalette();
     if (!p) return;
     sync({ palette: p });
     const css = (c) => `rgb(${c.map((x) => Math.round(x)).join(',')})`;
@@ -249,6 +376,7 @@ function setColours(c, { manual = false } = {}) {
     report();
 }
 setColours(colours);
+applyTheme();
 
 // ---- a scene per song: the visualizer and colours chosen for it come back with it ----------------------
 
@@ -274,7 +402,7 @@ function recall() {
     if (sc) say(`Scene for ${song.title}: ${STYLES.find(([s]) => s === sc.style)?.[1] || sc.style}${sc.colours !== 'cover' ? `, ${sc.colours}` : ''}`);
 }
 const rememberBtn = $('#rememberBtn');
-const setRemember = (on) => { rememberScenes = on; store.set('stole:player:remember', on ? 'on' : 'off'); rememberBtn.textContent = on ? 'On' : 'Off'; rememberBtn.setAttribute('aria-pressed', String(on)); };
+const setRemember = (on) => { rememberScenes = on; store.set('stole:player:remember', on ? 'on' : 'off'); rememberBtn.setAttribute('aria-checked', String(on)); };
 setRemember(rememberScenes);
 rememberBtn.addEventListener('click', () => setRemember(!rememberScenes));
 
@@ -355,6 +483,7 @@ function connect() {
         helper = true; everConnected = true; tries = 0;
         live.reset();
         stopLanyard();
+        wantQuotes();
         closePanel($('#setup'));
         refresh();
         report();
@@ -379,6 +508,8 @@ function connect() {
             else if (song.title) lookupArt(song.title, song.artist).then((u) => setArt(u));
         } else if (m.type === 'remote') {
             setRemote(m);
+        } else if (m.type === 'quotes') {
+            takeQuotes(m.items, 'via the app', m.at);
         } else if (m.type === 'control') {
             // the phone's choices, passed on by the helper
             if (m.cmd === 'style') show(m.value, { manual: true });
@@ -392,7 +523,7 @@ function connect() {
     ws.onclose = () => {
         const was = helper;
         helper = false; ws = null;
-        if (was) { setSong({ state: 'off' }, 'none'); setRemote(null); }
+        if (was) { setSong({ state: 'off' }, 'none'); setRemote(null); wantQuotes(); }
         refresh();
         retry();
     };
@@ -420,6 +551,7 @@ function setSong(m, from) {
         state: m.state || 'off', title: m.title || '', artist: m.artist || '', album: m.album || '',
         duration: Number(m.duration) || 0, position: Number(m.position) || 0, at: performance.now(),
         id: m.id || (m.title ? `${m.title}|${m.artist}` : ''), volume: Number.isFinite(m.volume) ? m.volume : song.volume,
+        error: typeof m.error === 'string' ? m.error : '',
     };
     const changed = next.id !== song.id;
     // the same song still playing: the clock here runs on, nudged gently toward the Mac's
@@ -563,7 +695,7 @@ async function useInput(deviceId) {
         const src = inputCtx.createMediaStreamSource(inputStream);
         inputAnalyser = inputCtx.createAnalyser();
         inputAnalyser.fftSize = 2048;
-        inputAnalyser.smoothingTimeConstant = 0.72;
+        inputAnalyser.smoothingTimeConstant = 0.45;  // quick, like the helper's (see LiveAnalyser)
         src.connect(inputAnalyser);
         const track = inputStream.getAudioTracks()[0];
         inputName = track?.label || 'audio input';
@@ -599,6 +731,99 @@ $('#remoteOn').addEventListener('click', () => send('remote', { value: true }));
 $('#remoteOff').addEventListener('click', () => send('remote', { value: false }));
 setRemote(null);
 
+// ---- prices at the side (M): Bitcoin, Solana and the FTSE All-World ETF (VWCE) ------------------------
+// In US dollars. Off unless turned on. With the helper, it fetches them once a minute while they're
+// shown (a browser isn't allowed to read Yahoo's answers); without it, Bitcoin and Solana come
+// straight from CoinGecko.
+
+const MARKETS = [['BTC', 'Bitcoin'], ['SOL', 'Solana'], ['VWCE', 'FTSE All-World']];
+const marketsEl = $('#markets'), mkList = $('#mkList'), mkFoot = $('#mkFoot'), mkBtn = $('#mkBtn'), mkSwitch = $('#mkSwitch');
+let marketsOn = store.get('stole:player:markets') === 'on';
+let quotes = {}, quotesAt = 0, quotesFrom = '', cgTimer = 0;
+// dollars as dollars are written ($88,831), anything else the German way
+const money = (v, cur = 'USD') => {
+    const digits = v >= 1000 ? 0 : 2;
+    try { return new Intl.NumberFormat(cur === 'USD' ? 'en-US' : 'de-DE', { style: 'currency', currency: cur, maximumFractionDigits: digits, minimumFractionDigits: digits }).format(v); } catch { return `${v.toFixed(2)} ${cur}`; }
+};
+function sparkPaths(list) {
+    const pts = (list || []).filter(Number.isFinite);
+    if (pts.length < 2) return null;
+    const lo = Math.min(...pts), hi = Math.max(...pts), span = hi - lo || 1;
+    const xy = pts.map((v, i) => [(i / (pts.length - 1)) * 100, 27 - ((v - lo) / span) * 24]);
+    const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`).join('');
+    return { line, area: `${line}L100 30L0 30Z` };
+}
+for (const [id, name] of MARKETS) {
+    const row = document.createElement('div');
+    row.className = 'mk';
+    row.dataset.id = id;
+    row.innerHTML = `<span class="mk-sym">${id}</span><span class="mk-price">—</span><span class="mk-name">${name}</span><span class="mk-chg">&nbsp;</span>
+        <svg class="mk-spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><path class="a" d="" stroke="none"/><path class="l" d=""/></svg>`;
+    mkList.appendChild(row);
+}
+function renderMarkets() {
+    for (const row of mkList.children) {
+        const q = quotes[row.dataset.id];
+        const price = row.querySelector('.mk-price'), chg = row.querySelector('.mk-chg');
+        const line = row.querySelector('.mk-spark .l'), area = row.querySelector('.mk-spark .a');
+        if (!q) {
+            price.textContent = '—';
+            chg.textContent = row.dataset.id === 'VWCE' && !helper ? 'with the app' : ' ';
+            chg.className = 'mk-chg';
+            line.setAttribute('d', ''); area.setAttribute('d', '');
+            continue;
+        }
+        price.textContent = money(q.price, q.currency);
+        const c = Number(q.change);
+        chg.textContent = Number.isFinite(c) ? `${c >= 0 ? '+' : '−'}${Math.abs(c).toFixed(2)}%` : '';
+        chg.className = `mk-chg ${Number.isFinite(c) ? (c >= 0 ? 'up' : 'down') : ''}`;
+        const paths = sparkPaths(q.spark);
+        const colour = Number.isFinite(c) && c < 0 ? 'var(--down)' : 'var(--up)';
+        line.setAttribute('d', paths?.line || ''); line.style.stroke = colour;
+        area.setAttribute('d', paths?.area || ''); area.style.fill = colour; area.style.opacity = '.08';
+    }
+    mkFoot.textContent = quotesAt
+        ? `${new Date(quotesAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${quotesFrom}`
+        : 'Loading prices …';
+}
+function takeQuotes(items, from, at) {
+    for (const q of items || []) if (q && q.id && Number.isFinite(Number(q.price))) quotes[q.id] = q;
+    quotesAt = at || Date.now();
+    quotesFrom = from;
+    renderMarkets();
+}
+async function pollCoingecko() {
+    if (document.hidden || helper || !marketsOn) return;
+    try {
+        const res = await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=bitcoin,solana&sparkline=true&price_change_percentage=24h');
+        const list = await res.json();
+        if (!Array.isArray(list) || helper) return;
+        takeQuotes(list.map((c) => ({
+            id: String(c.symbol || '').toUpperCase(), name: c.name, price: c.current_price, currency: 'USD',
+            change: c.price_change_percentage_24h, spark: (c.sparkline_in_7d?.price || []).slice(-25),
+        })), 'CoinGecko');
+    } catch { /* offline: the last prices stay */ }
+}
+function wantQuotes() {
+    if (marketsOn && helper) { send('quotes', { value: true }); clearInterval(cgTimer); cgTimer = 0; return; }
+    if (!marketsOn) { send('quotes', { value: false }); clearInterval(cgTimer); cgTimer = 0; return; }
+    if (!cgTimer) { pollCoingecko(); cgTimer = setInterval(pollCoingecko, 60000); }
+}
+function setMarkets(on, { quiet = false } = {}) {
+    marketsOn = on;
+    store.set('stole:player:markets', on ? 'on' : 'off');
+    marketsEl.hidden = !on;
+    document.body.classList.toggle('with-markets', on);
+    mkBtn.setAttribute('aria-pressed', String(on));
+    mkSwitch.setAttribute('aria-checked', String(on));
+    renderMarkets();
+    wantQuotes();
+    if (!quiet) say(on ? 'Prices on' : 'Prices off');
+}
+mkBtn.addEventListener('click', () => setMarkets(!marketsOn));
+mkSwitch.addEventListener('click', () => setMarkets(!marketsOn));
+setMarkets(marketsOn, { quiet: true });
+
 // ---- the state on screen ---------------------------------------------------------------------------------
 
 const statusEl = $('#status'), statusText = $('#statusText'), ctrls = $('#ctrls'), rest = $('#rest');
@@ -610,6 +835,7 @@ function refresh() {
         else if (a === 'silent' || a === 'denied') { state = 'warn'; text = 'No sound arrives: allow system audio recording'; }
         else { state = 'warn'; text = 'Connected, but not listening'; }
         if (song.state === 'denied') { state = 'warn'; text = 'Allow the helper to control Music'; }
+        else if (!song.title && song.error) { state = 'warn'; text = 'Music doesn’t name the song'; }
     } else if (inputMode === 'input') {
         state = 'on'; text = `Listening: ${inputName}`;
     } else if (song.from === 'lanyard' && song.title) {
@@ -619,22 +845,26 @@ function refresh() {
     }
     statusEl.dataset.state = state;
     statusText.textContent = text;
+    statusEl.title = song.error && !song.title ? `Apple Music: ${song.error}` : '';
     ctrls.hidden = !helper;
-    ctrls.classList.toggle('is-playing', song.state === 'playing');
+    // with nothing to listen to, the middle says what's missing
+    $('#restText').textContent = helper || inputMode === 'input' || song.from === 'lanyard' ? 'Waiting for music' : 'Looking for your Mac';
+    $('#restSub').textContent = helper ? 'Play something in Apple Music on your Mac.' : 'Open the player from the stole.cc Helper’s menu.';
     const analyser = helper ? live : inputMode === 'input' ? inputAnalyser : null;
-    if (termAudio.analyser !== analyser) sync({ analyser });
+    if (termAudio.analyser !== analyser) sync({ analyser, quick: analyser ? 2 : 1 });
     $('#remoteBox').dataset.state = !helper ? 'none' : remoteInfo?.enabled ? 'on' : 'off';
 }
 
 // every frame: the progress, the words, whether it's playing, whether there's anything at all
 function tick(nowMs) {
-    const playing = helper
-        ? (song.state === 'playing' || live.level > 0.003) && !live.stale
-        : inputMode === 'input';
+    // sound arriving from the Mac counts as playing, even when Music doesn't say so
+    const audible = helper && !live.stale && live.level > 0.0008;
+    const playing = helper ? (song.state === 'playing' || audible) && !live.stale : inputMode === 'input';
     if (playing !== termAudio.playing) sync({ playing });
-    const active = playing || !!song.title;
-    rest.classList.toggle('gone', active);
-    $('#now').classList.toggle('is-hidden', !active || infoHidden);
+    document.body.classList.toggle('is-playing', playing && song.state !== 'paused');
+    ctrls.classList.toggle('is-playing', song.state === 'playing' || (song.state !== 'paused' && audible));
+    rest.classList.toggle('gone', playing || !!song.title);
+    $('#now').classList.toggle('is-hidden', !song.title || infoHidden);
     const p = position();
     if (song.duration > 0) {
         $('#tCur').textContent = fmt(p);
@@ -644,6 +874,7 @@ function tick(nowMs) {
     // the words go with what's heard: as late as the sound is set to be
     if (lyricsOn && song.from === 'helper') ly.tick(p - live.delay);
     listenForDrops(nowMs);
+    backdrop.levels(ear.bass, ear.loud);
     requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
@@ -663,10 +894,13 @@ $('#nextBtn').addEventListener('click', () => send('next'));
 $('#prevBtn').addEventListener('click', () => send('previous'));
 $('#status').addEventListener('click', () => (helper ? togglePanel($('#settings')) : togglePanel($('#setup'))));
 $('#setBtn').addEventListener('click', () => togglePanel($('#settings')));
+$('#themeBtn').addEventListener('click', () => togglePanel($('#themePanel')));
 $('#helpBtn').addEventListener('click', () => { closePanel($('#settings')); openPanel($('#setup')); });
 
-function openPanel(p) { for (const q of document.querySelectorAll('.panel')) if (q !== p) q.hidden = true; p.hidden = false; wake(); }
-function closePanel(p) { if (p.hidden) return; p.hidden = true; if (p.id === 'setup') sessionStorage.setItem('stole:player:setup-closed', '1'); }
+const panelButtons = { settings: '#setBtn', themePanel: '#themeBtn' };
+function markPanels() { for (const [id, sel] of Object.entries(panelButtons)) $(sel).setAttribute('aria-expanded', String(!$(`#${id}`).hidden)); }
+function openPanel(p) { for (const q of document.querySelectorAll('.panel')) if (q !== p) q.hidden = true; p.hidden = false; picker.close(); markPanels(); wake(); }
+function closePanel(p) { if (p.hidden) return; p.hidden = true; picker.close(); markPanels(); if (p.id === 'setup') sessionStorage.setItem('stole:player:setup-closed', '1'); }
 function togglePanel(p) { if (p.hidden) openPanel(p); else closePanel(p); }
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => closePanel(b.closest('.panel')));
 
@@ -688,7 +922,7 @@ const infoBtn = $('#infoBtn');
 function setInfo(hidden) {
     infoHidden = hidden;
     store.set('stole:player:info', hidden ? 'off' : 'on');
-    infoBtn.textContent = hidden ? 'Show' : 'Hide';
+    infoBtn.setAttribute('aria-checked', String(!hidden));
     report();
 }
 setInfo(infoHidden);
@@ -705,7 +939,7 @@ function wake() {
     document.body.classList.remove('idle');
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
-        if (document.querySelector('.panel:not([hidden])') || document.querySelector('.bar:hover, .ctrls:hover')) { wake(); return; }
+        if (document.querySelector('.panel:not([hidden]), .picker:not([hidden])') || document.querySelector('.bar:hover, .ctrls:hover')) { wake(); return; }
         document.body.classList.add('idle');
     }, 3200);
 }
@@ -723,11 +957,13 @@ addEventListener('keydown', (e) => {
     else if (k === 'f' || k === 'F') fullscreen();
     else if (k === 'i' || k === 'I') setInfo(!infoHidden);
     else if (k === 'l' || k === 'L') setLyrics(!lyricsOn, { manual: true });
+    else if (k === 'm' || k === 'M') setMarkets(!marketsOn);
+    else if (k === 't' || k === 'T') togglePanel($('#themePanel'));
     else if (k === 'c' || k === 'C') setColours(COLOURS[(COLOURS.findIndex(([c]) => c === colours) + 1) % COLOURS.length][0], { manual: true });
     else if (k === 'd' || k === 'D') drop(performance.now() / 1000);
     else if (k === '[') setDelay(live.delay * 1000 - 10);
     else if (k === ']') setDelay(live.delay * 1000 + 10);
-    else if (k === 'Escape') for (const p of document.querySelectorAll('.panel')) closePanel(p);
+    else if (k === 'Escape') { for (const p of document.querySelectorAll('.panel')) closePanel(p); }
     else return;
     // the button the key stands for shouldn't keep a focus ring
     if (document.activeElement?.matches?.('button')) document.activeElement.blur();
