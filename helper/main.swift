@@ -27,7 +27,7 @@
 //                  binary: the sound, 32-bit float, mono, at sampleRate, in pieces of about 10 ms
 //                  {"type":"remote", "enabled", "url", "qr", "phones"}      (the phone remote)
 //                  {"type":"control", "cmd": "style"|"lyrics"|"info"|"colours"|"drops", "value"}  (from the phone)
-//   from the page  {"cmd": "next"|"previous"|"playpause"}, {"cmd":"volume","value":0…100},
+//   from the page  {"cmd": "next"|"previous"|"playpause"}, {"cmd":"volume","value":0…100}, {"cmd":"seek","value":seconds},
 //                  {"cmd":"state", "style", "lyrics", "info", "colours", "drops"}  (for the phone),
 //                  {"cmd":"remote","value":true|false}  (turns the phone remote on or off)
 //                  {"cmd":"quotes","value":true|false}  (prices for the side panel, once a minute while on)
@@ -481,7 +481,7 @@ final class Music {
         return "data:image/jpeg;base64," + jpeg.base64EncodedString()
     }
 
-    /// next, previous, playpause, or volume (with a value from 0 to 100).
+    /// next, previous, playpause, volume (with a value from 0 to 100), or seek (to a place in seconds).
     func command(_ cmd: String, value: Any? = nil) {
         let verb: String
         switch cmd {
@@ -492,6 +492,11 @@ final class Music {
             let n = (value as? NSNumber)?.intValue ?? Int("\(value ?? "")") ?? -1
             guard (0...100).contains(n) else { return }
             verb = "set sound volume to \(n)"
+        case "seek":
+            // somewhere in the song, in seconds (written with a point, whatever the Mac's language)
+            let at = (value as? NSNumber)?.doubleValue ?? Double("\(value ?? "")") ?? -1
+            guard at.isFinite, at >= 0, at < 24 * 3600 else { return }
+            verb = "set player position to \(String(format: "%.1f", at))"
         default: return
         }
         let script = NSAppleScript(source: "if application \"Music\" is running then tell application \"Music\" to \(verb)")
