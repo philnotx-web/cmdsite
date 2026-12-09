@@ -23,6 +23,12 @@ import { createLyrics } from './lyrics.js';
 
 const HELPER = 'ws://127.0.0.1:47321';
 const DOWNLOAD = 'https://github.com/philnotx-web/cmdsite/releases/download/helper/stole-helper.zip';
+// The app serves this same page from the Mac itself. Opened from there it may talk to the app in every
+// browser; opened from https://stole.cc, Safari doesn't let it (ws:// to this Mac counts as mixed
+// content) and Chrome asks first ("apps on this device").
+const LOCAL_PLAYER = 'http://127.0.0.1:47321/player/';
+const onThisMac = location.port === '47321' && /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
+const safari = /Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS/.test(navigator.userAgent);
 const LANYARD = 'https://api.lanyard.rest/v1/users/832332232982528000';
 const STYLES = [['terrain', 'terrain'], ['ring', 'ring'], ['waves', 'waves'], ['orb', 'orb'], ['bars', 'bars'], ['viz', 'ascii']];
 const COLOURS = [['cover', 'Cover'], ['flip', 'Flipped'], ['mono', 'Mono']];
@@ -35,6 +41,10 @@ const store = {
 };
 const fmt = (s) => (Number.isFinite(s) && s >= 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
 $('#dl').href = DOWNLOAD;
+$('#localOpen').href = LOCAL_PLAYER;
+$('#localStep').hidden = onThisMac;
+$('#localStep').classList.toggle('is-first', safari);
+if (safari) $('#localWhy').textContent = "Safari doesn't let a page from stole.cc talk to an app on your Mac."; 
 
 // a short line at the top of the screen: what just changed
 const hint = $('#hint');
@@ -604,6 +614,8 @@ function refresh() {
         state = 'on'; text = `Listening: ${inputName}`;
     } else if (song.from === 'lanyard' && song.title) {
         text = 'Not connected · song from the live status';
+    } else if (safari && !onThisMac) {
+        state = 'warn'; text = 'Safari: open the player from the app';
     }
     statusEl.dataset.state = state;
     statusText.textContent = text;

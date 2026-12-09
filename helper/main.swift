@@ -14,7 +14,9 @@
 //      strip on the homepage, and what was played (with when), for its "Recently played".
 //
 // The page talks to it over a WebSocket on 127.0.0.1:47321. Only pages from stole.cc (and from
-// localhost, for testing) may connect: a browser always says where a page comes from.
+// this Mac) may connect: a browser always says where a page comes from. On the same port it also
+// hands out stole.cc's own files (http://127.0.0.1:47321/player/), fetched from the site: Safari
+// won't let a page from https://stole.cc open ws://127.0.0.1, but this copy from the Mac may.
 //
 // What goes over the socket (all JSON text, except the sound):
 //   to the page    {"type":"hello", "version", "sampleRate", "audio", "music"}
@@ -45,7 +47,11 @@ import ServiceManagement
 
 let PORT: UInt16 = 47321          // for this Mac's browser (127.0.0.1 only)
 let REMOTE_PORT: UInt16 = 47322   // for the phone, on the home network, when turned on
-let PLAYER_URL = URL(string: "https://stole.cc/player")!
+let PLAYER_URL = URL(string: "https://stole.cc/player/")!
+// the same page, from this Mac: Safari won't let https://stole.cc talk to ws://127.0.0.1 (mixed
+// content) and Chrome asks first, but a page from this Mac may in every browser (see SiteMirror)
+let LOCAL_PLAYER_URL = URL(string: "http://127.0.0.1:47321/player/")!
+let SITE = URL(string: "https://www.stole.cc")!
 let ALLOWED_HOSTS: Set<String> = ["stole.cc", "www.stole.cc", "localhost", "127.0.0.1"]
 let MUSIC_BUNDLE = "com.apple.Music"
 let DISCORD_ID = "832332232982528000"   // whose Lanyard values the helper writes (changeable in its menu)
@@ -481,11 +487,25 @@ final class Client {
 
         switch server.kind {
         case .local:
-            // only pages from stole.cc (or from this Mac, for testing)
+            if !upgrade {
+                // stole.cc's own files, passed on from the site: only to a browser on this Mac that asked
+                // for this address (not to a page that merely points a name of its own at 127.0.0.1)
+                let hostHeader = (headers["host"] ?? "").lowercased()
+                guard hostHeader == "127.0.0.1:\(server.port)" || hostHeader == "localhost:\(server.port)" else {
+                    respond("403 Forbidden", "text/plain", Data("Only this Mac.\n".utf8)); return
+                }
+                guard request.first == "GET" else { respond("405 Method Not Allowed", "text/plain", Data()); return }
+                if path == "/" || path == "/player" { redirect("/player/"); return }
+                server.mirror.get(path) { [weak self] status, type, body in
+                    guard let self, let queue = self.server?.queue else { return }
+                    queue.async { self.respond("\(status) \(status == 200 ? "OK" : "Status")", type, body) }
+                }
+                return
+            }
+            // the socket: only pages from stole.cc (or from this Mac)
             let origin = headers["origin"] ?? ""
             let host = URLComponents(string: origin)?.host?.lowercased() ?? ""
             guard ALLOWED_HOSTS.contains(host) else { respond("403 Forbidden", "text/plain", Data("Only stole.cc may connect.\n".utf8)); return }
-            guard upgrade else { respond("200 OK", "text/plain", Data("stole.cc Helper is running.\n".utf8)); return }
         case .remote:
             // the phone: only at the secret address; the page there, and its socket
             let base = "/r/\(server.token)"
@@ -502,6 +522,11 @@ final class Client {
         connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in })
         open = true
         server.opened(self)
+    }
+
+    private func redirect(_ to: String) {
+        let reply = Data("HTTP/1.1 302 Found\r\nLocation: \(to)\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".utf8)
+        connection.send(content: reply, completion: .contentProcessed { [weak self] _ in self?.close() })
     }
 
     private func respond(_ status: String, _ type: String, _ body: Data) {
@@ -567,12 +592,44 @@ final class Client {
     }
 }
 
+/// stole.cc's own files, fetched from the site as a page on this Mac asks for them, and kept: when the
+/// site can't be reached, what was fetched last is handed out.
+final class SiteMirror {
+    private var kept: [String: (type: String, body: Data)] = [:]
+    private let lock = NSLock()
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 10
+        return URLSession(configuration: config)
+    }()
+
+    func get(_ path: String, done: @escaping (Int, String, Data) -> Void) {
+        guard path.hasPrefix("/"), !path.contains(".."), !path.contains("//"),
+              let url = URL(string: path, relativeTo: SITE)?.absoluteURL else {
+            done(404, "text/plain", Data("Not here.\n".utf8)); return
+        }
+        session.dataTask(with: url) { [weak self] data, response, _ in
+            guard let self else { return }
+            if let http = response as? HTTPURLResponse, let data {
+                let type = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
+                if http.statusCode == 200 { self.lock.lock(); self.kept[path] = (type, data); self.lock.unlock() }
+                done(http.statusCode, type, data)
+                return
+            }
+            self.lock.lock(); let copy = self.kept[path]; self.lock.unlock()
+            if let copy { done(200, copy.type, copy.body) }
+            else { done(502, "text/plain; charset=utf-8", Data("stole.cc can't be reached right now.\n".utf8)) }
+        }.resume()
+    }
+}
+
 final class Server {
     let kind: ServerKind
     let port: UInt16
     let queue: DispatchQueue
     var token = ""          // remote: the secret part of the address
     var page = Data()       // remote: the page it serves
+    let mirror = SiteMirror()  // local: stole.cc's files, passed on
     private var listener: NWListener?
     private var clients: [ObjectIdentifier: Client] = [:]
     private var wanted = false
@@ -1419,7 +1476,7 @@ final class Helper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return i
     }
 
-    @objc private func openPlayer() { NSWorkspace.shared.open(PLAYER_URL) }
+    @objc private func openPlayer() { NSWorkspace.shared.open(local.error == nil ? LOCAL_PLAYER_URL : PLAYER_URL) }
     @objc private func toggleOnlyMusic() { onlyMusic.toggle(); startListening() }
     @objc private func toggleRemote() { setRemote(!remoteOn); if remoteOn { showQR() } }
     @objc private func restart() { startListening(); poll(force: true) }
