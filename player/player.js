@@ -156,13 +156,18 @@ live.delay = Math.max(0, Math.min(0.5, (Number(store.get('stole:player:delay')) 
 // ---- what's playing, and where -----------------------------------------------------------------------
 
 const song = {
-    state: 'off', title: '', artist: '', album: '', duration: 0, position: 0, at: performance.now(), id: '', volume: null,
+    state: 'off', title: '', artist: '', album: '', duration: 0, position: 0, at: performance.now(), rate: 1, id: '', volume: null,
     from: 'none',  // 'helper' | 'lanyard' | 'none'
 };
+// The clock: where in the song, now. The Mac says where it is about once a second, a little late and a
+// little rough. Jumping to each report would shake the words back and forth around the start of a
+// line; instead this clock runs on and leans toward the Mac's, a few percent faster or slower until
+// they agree. It never runs backwards; only a real jump (a seek, another song) is followed at once.
 const position = () => {
-    const p = song.position + (song.state === 'playing' ? (performance.now() - song.at) / 1000 : 0);
-    return song.duration > 0 ? Math.min(song.duration, p) : p;
+    const p = song.position + (song.state === 'playing' ? ((performance.now() - song.at) / 1000) * song.rate : 0);
+    return Math.max(0, song.duration > 0 ? Math.min(song.duration, p) : p);
 };
+let seekHold = 0;  // just after a seek: reports from before it are ignored
 // what the visualizers read as "the audio element"
 const fakeAudio = {
     get currentTime() { return position(); },
@@ -554,10 +559,17 @@ function setSong(m, from) {
         error: typeof m.error === 'string' ? m.error : '',
     };
     const changed = next.id !== song.id;
-    // the same song still playing: the clock here runs on, nudged gently toward the Mac's
-    if (!changed && from === 'helper' && song.state === 'playing' && next.state === 'playing') {
-        const drift = next.position - position();
-        if (Math.abs(drift) < 0.35) { next.position = position() + drift * 0.25; }
+    next.rate = 1;
+    // the same song still playing: the clock here runs on, leaning toward the Mac's
+    if (!changed && (from === 'helper' || from === 'lanyard') && song.state === 'playing' && next.state === 'playing') {
+        const here = position(), err = next.position - here;
+        if (performance.now() < seekHold && Math.abs(err) > 1.5) {
+            next.position = here; next.rate = song.rate;  // from before the seek: not believed
+        } else if (Math.abs(err) < 1.5) {
+            next.position = here;
+            // the difference made up over about two seconds, never more than 6% off true speed
+            next.rate = Math.abs(err) < 0.015 ? 1 : 1 + Math.max(-0.06, Math.min(0.06, err / 2));
+        }
     }
     Object.assign(song, next, { from });
     sync({ track: song.title ? { title: song.title, artist: song.artist, art: artUrl } : null });
@@ -589,6 +601,8 @@ function renderSong(animate) {
         if (song.artist) { const b = document.createElement('b'); b.textContent = song.artist; sub.append(b); }
         if (song.album) sub.append(document.createTextNode(`${song.artist ? ' · ' : ''}${song.album}`));
         $('#prog').hidden = !(song.duration > 0);
+        scrub.setAttribute('aria-valuemax', String(Math.round(song.duration || 0)));
+        scrub.tabIndex = helper ? 0 : -1;
         document.title = song.title ? `${song.title} – ${song.artist} · player` : 'player · stole.cc';
     };
     if (!animate || reduceMotion.matches) { apply(); return; }
@@ -867,12 +881,16 @@ function tick(nowMs) {
     $('#now').classList.toggle('is-hidden', !song.title || infoHidden);
     const p = position();
     if (song.duration > 0) {
-        $('#tCur').textContent = fmt(p);
+        // while the knob is being dragged, it shows where it will go
+        const shown = scrubAt >= 0 ? scrubAt : p, f = `${Math.min(100, (shown / song.duration) * 100)}%`;
+        $('#tCur').textContent = fmt(shown);
         $('#tDur').textContent = fmt(song.duration);
-        $('#tBar').style.width = `${Math.min(100, (p / song.duration) * 100)}%`;
+        tBar.style.width = f;
+        tKnob.style.left = f;
     }
+    prog.classList.toggle('can-seek', canSeek());
     // the words go with what's heard: as late as the sound is set to be
-    if (lyricsOn && song.from === 'helper') ly.tick(p - live.delay);
+    if (lyricsOn && (song.from === 'helper' || song.from === 'lanyard')) ly.tick(p - live.delay);
     listenForDrops(nowMs);
     backdrop.levels(ear.bass, ear.loud);
     requestAnimationFrame(tick);
@@ -890,8 +908,51 @@ $('#playBtn').addEventListener('click', () => {
         renderSong(false); refresh();
     }
 });
-$('#nextBtn').addEventListener('click', () => send('next'));
-$('#prevBtn').addEventListener('click', () => send('previous'));
+// a little movement on the button that was pressed
+const nudge = (b) => { b.classList.remove('go'); void b.offsetWidth; b.classList.add('go'); setTimeout(() => b.classList.remove('go'), 500); };
+$('#nextBtn').addEventListener('click', (e) => { nudge(e.currentTarget); send('next'); });
+$('#prevBtn').addEventListener('click', (e) => { nudge(e.currentTarget); send('previous'); });
+
+// ---- spooling: ten seconds back or on, or anywhere along the line -----------------------------------------
+// The helper sets Music's place in the song; the clock here goes there at once, and for a moment
+// believes no report from before the jump.
+const prog = $('#prog'), scrub = $('#scrub'), tBar = $('#tBar'), tKnob = $('#tKnob');
+let scrubAt = -1;
+const canSeek = () => helper && song.duration > 0 && !!song.title;
+function seekTo(sec) {
+    if (!canSeek()) return;
+    sec = Math.max(0, Math.min(song.duration - 0.5, sec));
+    send('seek', { value: Math.round(sec * 10) / 10 });
+    song.position = sec; song.at = performance.now(); song.rate = 1;
+    seekHold = performance.now() + 1600;
+    scrub.setAttribute('aria-valuenow', String(Math.round(sec)));
+}
+const seekBy = (d) => seekTo(position() + d);
+$('#backBtn').addEventListener('click', (e) => { nudge(e.currentTarget); seekBy(-10); });
+$('#fwdBtn').addEventListener('click', (e) => { nudge(e.currentTarget); seekBy(10); });
+const at = (e) => { const r = scrub.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * song.duration; };
+scrub.addEventListener('pointerdown', (e) => {
+    if (!canSeek()) return;
+    e.preventDefault();
+    scrub.setPointerCapture(e.pointerId);
+    prog.classList.add('is-seeking');
+    scrubAt = at(e);
+    const move = (ev) => { scrubAt = at(ev); };
+    const up = (ev) => {
+        scrub.removeEventListener('pointermove', move);
+        scrub.removeEventListener('pointerup', up);
+        scrub.removeEventListener('pointercancel', up);
+        prog.classList.remove('is-seeking');
+        if (ev.type === 'pointerup') seekTo(at(ev));
+        scrubAt = -1;
+    };
+    scrub.addEventListener('pointermove', move);
+    scrub.addEventListener('pointerup', up);
+    scrub.addEventListener('pointercancel', up);
+});
+scrub.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); seekBy(e.key === 'ArrowLeft' ? -5 : 5); }
+});
 $('#status').addEventListener('click', () => (helper ? togglePanel($('#settings')) : togglePanel($('#setup'))));
 $('#setBtn').addEventListener('click', () => togglePanel($('#settings')));
 $('#themeBtn').addEventListener('click', () => togglePanel($('#themePanel')));
@@ -949,7 +1010,8 @@ wake();
 addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input, select, textarea')) return;
     const k = e.key;
-    if (k === 'ArrowRight' || k === 'e' || k === 'E') step(1, { manual: true });
+    if (e.shiftKey && (k === 'ArrowRight' || k === 'ArrowLeft')) { const b = $(k === 'ArrowRight' ? '#fwdBtn' : '#backBtn'); nudge(b); seekBy(k === 'ArrowRight' ? 10 : -10); }
+    else if (k === 'ArrowRight' || k === 'e' || k === 'E') step(1, { manual: true });
     else if (k === 'ArrowLeft') step(-1, { manual: true });
     else if (k === ' ' || k === 'k' || k === 'K') { e.preventDefault(); $('#playBtn').click(); }
     else if (k === 'n' || k === 'N') send('next');

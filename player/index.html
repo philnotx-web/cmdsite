@@ -153,8 +153,14 @@
         .np-sub b { font-weight: 500; color: var(--ink); }
         .prog { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; max-width: 560px; margin-top: 20px; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
         .prog[hidden] { display: none; }
-        .track { position: relative; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, .14); overflow: hidden; }
-        .track b { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: inherit; background: var(--ink); }
+        .track { position: relative; height: 18px; margin: -8px 0; cursor: default; touch-action: none; }
+        .track::before { content: ''; position: absolute; left: 0; right: 0; top: 8px; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, .14); transition: height .2s var(--out), top .2s var(--out); }
+        .track b { position: absolute; left: 0; top: 8px; height: 2px; width: 0; border-radius: 2px; background: var(--ink); transition: height .2s var(--out), top .2s var(--out); }
+        .track .knob { position: absolute; top: 9px; left: 0; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .5); translate: -50% -50%; scale: 0; transition: scale .2s var(--out); pointer-events: none; }
+        .prog.can-seek .track { cursor: pointer; }
+        .prog.can-seek .track:hover::before, .prog.can-seek .track:hover b, .prog.is-seeking .track::before, .prog.is-seeking b { top: 7px; height: 4px; }
+        .prog.can-seek .track:hover .knob, .prog.is-seeking .knob { scale: 1; }
+        .prog.is-seeking #tCur { color: var(--ink); }
         .np-song.out { animation: song-out .35s var(--in-out) both; }
         .np-song.in { animation: song-in .6s var(--out) both; }
         @keyframes song-out { to { opacity: 0; transform: translateY(-8px); filter: blur(4px); } }
@@ -173,7 +179,7 @@
         }
         .ctrls[hidden] { display: none; }
         .cbtn { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink-2); cursor: pointer; transition: transform .16s var(--out), color .2s var(--out), background .2s var(--out); }
-        .cbtn svg { width: 22px; height: 22px; fill: currentColor; grid-area: 1 / 1; transition: opacity .18s var(--out), transform .26s var(--out); }
+        .cbtn svg { width: 24px; height: 24px; fill: currentColor; grid-area: 1 / 1; transition: opacity .18s var(--out), transform .26s var(--out); }
         .cbtn:hover { color: var(--ink); background: rgba(255, 255, 255, .07); }
         .cbtn:active { transform: scale(.92); }
         .cbtn.main { width: 58px; height: 58px; margin: 0 4px; background: var(--ink); color: #0a0a0c; box-shadow: 0 12px 32px -12px rgba(0, 0, 0, .7); }
@@ -182,6 +188,28 @@
         .cbtn .i-pause { opacity: 0; transform: scale(.6); }
         .ctrls.is-playing .cbtn .i-pause { opacity: 1; transform: none; }
         .ctrls.is-playing .cbtn .i-play { opacity: 0; transform: scale(.6); }
+        /* skip: two rounded triangles and a bar; under the pointer the front one leans ahead */
+        .cbtn.skp svg { overflow: visible; }
+        .cbtn.skp .t1, .cbtn.skp .t2, .cbtn.skp .sk-bar { transition: transform .3s cubic-bezier(.22, 1, .36, 1), opacity .3s var(--out); }
+        .cbtn.skp .t1 { opacity: .55; }
+        .cbtn.skp.next:hover .t2, .cbtn.skp.next:hover .sk-bar { transform: translateX(1.5px); }
+        .cbtn.skp.next:hover .t1 { transform: translateX(.8px); opacity: .8; }
+        .cbtn.skp:not(.next):hover .t2, .cbtn.skp:not(.next):hover .sk-bar { transform: translateX(-1.5px); }
+        .cbtn.skp:not(.next):hover .t1 { transform: translateX(-.8px); opacity: .8; }
+        .cbtn.skp.go .t2 { animation: skip-r .42s cubic-bezier(.22, 1, .36, 1); }
+        .cbtn.skp:not(.next).go .t2 { animation-name: skip-l; }
+        @keyframes skip-r { 40% { transform: translateX(4px); } }
+        @keyframes skip-l { 40% { transform: translateX(-4px); } }
+        /* ten seconds: a ring with the number, turning a little when pressed */
+        .cbtn.seek { width: 44px; height: 44px; color: var(--ink-2); }
+        .cbtn.seek:hover { color: var(--ink); }
+        .cbtn.seek svg { width: 26px; height: 26px; fill: none; overflow: visible; }
+        .cbtn.seek .ring { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transform-origin: 12px 12.5px; }
+        .cbtn.seek text { fill: currentColor; stroke: none; font: 700 7px/1 Inter, system-ui, sans-serif; letter-spacing: -.02em; text-anchor: middle; }
+        .cbtn.seek.go .ring { animation: spin-l .45s cubic-bezier(.22, 1, .36, 1); }
+        .cbtn.seek.fwd.go .ring { animation-name: spin-r; }
+        @keyframes spin-l { 45% { transform: rotate(-34deg); } }
+        @keyframes spin-r { 45% { transform: rotate(34deg); } }
 
         /* idle: everything but the song and the picture goes away */
         body.idle .bar { opacity: 0; transform: translateY(-8px); pointer-events: none; }
@@ -373,15 +401,14 @@
             letter-spacing: -.03em;
             color: rgba(255, 255, 255, .9);
             opacity: .32;
-            filter: blur(.4px);
             transform-origin: left center;
             transform: scale(.94);
-            transition: opacity .55s var(--out), transform .7s cubic-bezier(.22, 1, .36, 1), filter .55s var(--out);
+            transition: opacity .55s var(--out), transform .7s cubic-bezier(.22, 1, .36, 1);
         }
-        .ly-line.is-next { opacity: .5; filter: none; }
+        .ly-line.is-next { opacity: .5; }
         .ly-line.is-past { opacity: .16; }
-        .ly-line.is-far { opacity: .07; filter: blur(2px); }
-        .ly-line.is-now { opacity: 1; filter: none; transform: none; }
+        .ly-line.is-far { opacity: .07; }
+        .ly-line.is-now { opacity: 1; transform: none; }
         .ly-line .w { color: rgba(255, 255, 255, .34); transition: color .25s var(--out), text-shadow .4s var(--out); }
         .ly-line.is-now .w.sung, .ly-line.is-past .w { color: #fff; }
         .ly-line.is-now .w.sung { text-shadow: 0 0 28px color-mix(in srgb, var(--c3) 45%, transparent); }
@@ -461,20 +488,26 @@
             <div class="np-state"><span class="np-eq" aria-hidden="true"><i></i><i></i><i></i></span><span id="songState">Nothing playing</span></div>
             <h2 class="np-title" id="songTitle">—</h2>
             <div class="np-sub" id="songSub"></div>
-            <div class="prog" id="prog" hidden><span id="tCur">0:00</span><span class="track"><b id="tBar"></b></span><span id="tDur">0:00</span></div>
+            <div class="prog" id="prog" hidden><span id="tCur">0:00</span><span class="track" id="scrub" role="slider" tabindex="-1" aria-label="Position in the song" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><b id="tBar"></b><i class="knob" id="tKnob"></i></span><span id="tDur">0:00</span></div>
         </div>
     </section>
 
     <div class="ctrls" id="ctrls" hidden>
-        <button class="cbtn" type="button" id="prevBtn" aria-label="Previous (P)" title="Previous (P)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5.9v12.2a.9.9 0 0 1-1.4.8L9.6 12.8a1 1 0 0 1 0-1.6l9-6.1a.9.9 0 0 1 1.4.8Z"/></svg>
+        <button class="cbtn seek" type="button" id="backBtn" aria-label="Back 10 seconds (Shift ←)" title="Back 10 seconds (Shift ←)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><g class="ring"><path d="M4 12.5a8 8 0 1 0 2.6-5.9"/><path d="M6.1 2.9v3.9H10"/></g><text x="12.4" y="15.6">10</text></svg>
+        </button>
+        <button class="cbtn skp" type="button" id="prevBtn" aria-label="Previous (P)" title="Previous (P)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="t1" d="M20.1 6.6v10.8a.8.8 0 0 1-1.25.66l-6-5.4a.8.8 0 0 1 0-1.32l6-5.4a.8.8 0 0 1 1.25.66Z"/><path class="t2" d="M13.8 6.6v10.8a.8.8 0 0 1-1.25.66l-6-5.4a.8.8 0 0 1 0-1.32l6-5.4a.8.8 0 0 1 1.25.66Z"/><rect class="sk-bar" x="3.1" y="6" width="1.8" height="12" rx=".9"/></svg>
         </button>
         <button class="cbtn main" type="button" id="playBtn" aria-label="Play or pause (Space)" title="Play or pause (Space)">
             <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.9l10.2-6.4a1 1 0 0 0 0-1.8L9.5 4.7A1 1 0 0 0 8 5.6Z"/></svg>
-            <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+            <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1.2"/><rect x="13.5" y="5" width="4" height="14" rx="1.2"/></svg>
         </button>
-        <button class="cbtn" type="button" id="nextBtn" aria-label="Next (N)" title="Next (N)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5.9v12.2a.9.9 0 0 0 1.4.8l9-6.1a1 1 0 0 0 0-1.6l-9-6.1A.9.9 0 0 0 4 5.9Z"/></svg>
+        <button class="cbtn skp next" type="button" id="nextBtn" aria-label="Next (N)" title="Next (N)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="t1" d="M3.9 6.6v10.8a.8.8 0 0 0 1.25.66l6-5.4a.8.8 0 0 0 0-1.32l-6-5.4a.8.8 0 0 0-1.25.66Z"/><path class="t2" d="M10.2 6.6v10.8a.8.8 0 0 0 1.25.66l6-5.4a.8.8 0 0 0 0-1.32l-6-5.4a.8.8 0 0 0-1.25.66Z"/><rect class="sk-bar" x="19.1" y="6" width="1.8" height="12" rx=".9"/></svg>
+        </button>
+        <button class="cbtn seek fwd" type="button" id="fwdBtn" aria-label="On 10 seconds (Shift →)" title="On 10 seconds (Shift →)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><g class="ring"><path d="M20 12.5a8 8 0 1 1-2.6-5.9"/><path d="M17.9 2.9v3.9H14"/></g><text x="11.6" y="15.6">10</text></svg>
         </button>
     </div>
 
@@ -555,6 +588,7 @@
             <div><dt>M</dt><dd>Prices</dd></div><div><dt>T</dt><dd>Theme</dd></div>
             <div><dt>C</dt><dd>Colours</dd></div><div><dt>I</dt><dd>Song info</dd></div>
             <div><dt>F</dt><dd>Full screen</dd></div><div><dt>D</dt><dd>A drop, now</dd></div>
+            <div><dt>⇧ ← →</dt><dd>10 seconds back, on</dd></div>
         </dl>
     </section>
 
