@@ -10,7 +10,7 @@ The app does three things:
 - **It asks Apple Music what's playing:** title, artist, album, the position in the song and the cover.
 - **It passes the page's buttons on to Apple Music:** next, previous and play/pause.
 
-The page talks to the app over a WebSocket on `127.0.0.1:47321`. Only pages from stole.cc may connect, plus localhost for testing.
+The page talks to the app over a WebSocket on `127.0.0.1:47321`. Only pages from stole.cc and from the Mac itself may connect. On the same port, the app also serves the player page, fetched from stole.cc, to a browser on the same Mac.
 
 Two more things the app can do, each switched on in its menu:
 
@@ -30,7 +30,9 @@ Two more things the app can do, each switched on in its menu:
    - The app is signed for local use only, not by an Apple developer ID. The first time, macOS refuses to open it.
    - To open it anyway, go to **System Settings → Privacy & Security** and click **Open Anyway**.
 3. When macOS asks, allow **system audio recording** and controlling **Music**.
-4. A waveform appears in the menu bar. Open stole.cc/player, and the page connects by itself.
+4. A waveform appears in the menu bar. Open the player from its menu (**stole.cc/player öffnen**), and the page connects by itself.
+   - The menu opens the player from the Mac itself, at `http://127.0.0.1:47321/player/`. The app fetches the page's files from stole.cc and passes them on.
+   - Why: Safari won't let a page from https://stole.cc talk to an app on the Mac (`ws://127.0.0.1` counts as mixed content), and Chrome asks first. A page from the Mac itself may talk to it in every browser.
 
 The menu shows whether sound arrives, what Music plays and how many pages are connected. It also has these options:
 
