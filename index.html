@@ -122,9 +122,11 @@
                     <section class="discord card" id="dbox" aria-labelledby="dbox-h" hidden>
                         <h3 id="dbox-h" class="sr-only">Live on Discord</h3>
                         <div class="d-who">
+                            <!-- the nameplate from Discord's shop, behind the name as in Discord; it moves under the pointer -->
+                            <span class="d-plate" id="dPlate" aria-hidden="true" hidden><img alt=""><video muted loop playsinline preload="none"></video></span>
                             <span class="d-avatar"><img id="dAvatar" alt="" width="44" height="44"><i class="d-dot" id="dDot" data-status="offline"></i></span>
                             <div class="d-names">
-                                <span class="d-name" id="dName"></span>
+                                <span class="d-name-row"><span class="d-name" id="dName"></span><span class="d-tag" id="dTag" hidden><img alt="" width="14" height="14"><span></span></span><span class="d-badges" id="dBadges"></span></span>
                                 <span class="d-sub" id="dSub"></span>
                             </div>
                             <span class="d-status" id="dStatus"></span>
