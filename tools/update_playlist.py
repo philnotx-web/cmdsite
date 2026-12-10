@@ -13,6 +13,7 @@ Uses only the standard library, so it runs as is on a GitHub Actions runner.
   run with an error and leaves playlist.js untouched.
 """
 import datetime
+import html as htmllib
 import json
 import re
 import sys
@@ -21,7 +22,8 @@ import urllib.request
 from pathlib import Path
 
 PLAYLIST_URL = 'https://music.apple.com/de/playlist/gtbsg/pl.u-xlyNNedsJEo4lpa'
-PLAYLIST_NAME = 'GTBSG'
+PLAYLIST_NAME = 'GTBSG'  # only if the page doesn't say; it's read from the page on every run
+name = PLAYLIST_NAME
 COUNTRY = 'de'
 OUT = Path(__file__).resolve().parent.parent / 'playlist.js'
 UA = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 '
@@ -43,7 +45,12 @@ def fetch(url, tries=4):
 
 
 def playlist_items():
+    global name
     html = fetch(PLAYLIST_URL)
+    # the playlist's name as it is now (renamed in Apple Music, renamed here too)
+    t = re.search(r'<meta name="apple:title" content="([^"]*)"', html)
+    if t and htmllib.unescape(t.group(1)).strip():
+        name = htmllib.unescape(t.group(1)).strip()
     m = re.search(r'<script[^>]*id="serialized-server-data"[^>]*>(.*?)</script>', html, re.S)
     if not m:
         sys.exit('playlist page has no serialized-server-data; Apple changed the page')
@@ -125,21 +132,23 @@ def main():
     if not tracks:
         sys.exit('empty playlist, not writing')
     lines = ['        ' + json.dumps(t, ensure_ascii=False) + ',' for t in tracks]
+    name_line = f'    name: {json.dumps(name, ensure_ascii=False)},'
     if OUT.exists():
-        current = [l for l in OUT.read_text(encoding='utf-8').splitlines() if l.strip().startswith('{"id"')]
-        if current == lines:
+        text = OUT.read_text(encoding='utf-8').splitlines()
+        current = [l for l in text if l.strip().startswith('{"id"')]
+        if current == lines and name_line in text:
             print(f'playlist unchanged ({len(tracks)} tracks)')
             return
     added = [t['title'] for t in tracks if t['id'] not in old]
     removed = [t['title'] for i, t in old.items() if i not in {x['id'] for x in tracks}]
     today = datetime.date.today().isoformat()
     OUT.write_text('\n'.join([
-        f'// Generated from the Apple Music playlist "{PLAYLIST_NAME}" on {today} by tools/update_playlist.py.',
+        f'// Generated from the Apple Music playlist "{name}" on {today} by tools/update_playlist.py.',
         "// Each track plays its 30-second Apple preview unless it has a `file`: drop an mp3 into",
         '// this folder (or tracks/) and add  "file": "tracks/name.mp3"  to that track for full playback.',
         "// bg / fg / accent are the cover's own colours, used to print each track's record label.",
         'window.STOLE_PLAYLIST = {',
-        f"    name: '{PLAYLIST_NAME}',",
+        name_line,
         f"    url: '{PLAYLIST_URL}',",
         '    tracks: [',
         *lines,
@@ -147,7 +156,7 @@ def main():
         '};',
         '',
     ]), encoding='utf-8')
-    print(f'playlist updated: {len(tracks)} tracks, +{len(added)} -{len(removed)}')
+    print(f'playlist "{name}" updated: {len(tracks)} tracks, +{len(added)} -{len(removed)}')
     for a in added:
         print('  + ' + a)
     for r in removed:
