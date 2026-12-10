@@ -4,6 +4,8 @@
     const CONFIG = {
         timeZone: 'Europe/Berlin',
         discordId: '832332232982528000',
+        // Discord doesn't tell anyone else whether an account has Nitro (not even Lanyard), so it's said here
+        discordNitro: true,
         // what plays on the Mac and what was played come from the stole.cc Helper, through
         // Lanyard (Last.fm's API wants Pro now, even for the recent tracks)
     };
@@ -1522,13 +1524,54 @@
     }
     setInterval(tickActivityTimes, 1000);
 
+    // what Discord shows next to the name: the server tag, badges, the nameplate behind it all
+    const DISCORD_CDN = 'https://cdn.discordapp.com';
+    function renderDiscordExtras(u) {
+        const g = u.primary_guild, tag = $('#dTag');
+        const showTag = !!(g?.identity_enabled && g.tag);
+        tag.hidden = !showTag;
+        if (showTag) {
+            tag.lastElementChild.textContent = g.tag;
+            tag.title = `Server tag ${g.tag}`;
+            const img = tag.firstElementChild;
+            if (g.badge && g.identity_guild_id) img.src = `${DISCORD_CDN}/clan-badges/${g.identity_guild_id}/${g.badge}.png?size=32`; else img.remove();
+        }
+        const badges = $('#dBadges');
+        badges.textContent = '';
+        if (CONFIG.discordNitro) {
+            const b = el('img');
+            b.src = `${DISCORD_CDN}/badge-icons/2ba85e8026a8614b640c2837bcdfe21b.png`;
+            b.alt = 'Discord Nitro';
+            b.title = 'Discord Nitro';
+            badges.appendChild(b);
+        }
+        const plate = $('#dPlate'), asset = u.collectibles?.nameplate?.asset;
+        plate.hidden = !asset;
+        if (asset) {
+            const base = `${DISCORD_CDN}/assets/collectibles/${asset}`;
+            const img = plate.querySelector('img'), vid = plate.querySelector('video');
+            if (img.getAttribute('src') !== `${base}static.png`) { img.src = `${base}static.png`; vid.removeAttribute('src'); }
+            vid.dataset.src = `${base}asset.webm`;
+        }
+    }
+    // the nameplate moves while the pointer is on the card, as in Discord
+    {
+        const card = $('#dbox'), plate = $('#dPlate'), vid = plate.querySelector('video');
+        card.addEventListener('pointerenter', () => {
+            if (plate.hidden || reduceMotion.matches || !vid.dataset.src) return;
+            if (vid.getAttribute('src') !== vid.dataset.src) vid.src = vid.dataset.src;
+            vid.play().then(() => plate.classList.add('is-moving')).catch(() => {});
+        });
+        card.addEventListener('pointerleave', () => { plate.classList.remove('is-moving'); vid.pause(); });
+    }
+
     function renderDiscord(d) {
         liveFromLanyard?.(d.kv || {});
         playedFromLanyard?.(d.kv || {});
         dbox.hidden = false;
         $('#dNote').hidden = true;
         const u = d.discord_user || {};
-        const sig = JSON.stringify([d.discord_status, u.avatar, u.global_name, u.username, d.activities, d.spotify?.track_id,
+        const sig = JSON.stringify([d.discord_status, u.avatar, u.global_name, u.username, u.primary_guild, u.collectibles, d.activities, d.spotify?.track_id,
             d.active_on_discord_desktop, d.active_on_discord_mobile, d.active_on_discord_web]);
         if (sig === dSig) return;
         dSig = sig;
@@ -1537,6 +1580,7 @@
         $('#dStatus').textContent = STATUS[status];
         $('#dDot').dataset.status = status;
         $('#dName').textContent = u.global_name || u.display_name || u.username || 'stole';
+        renderDiscordExtras(u);
         const where = d.active_on_discord_desktop ? 'desktop' : d.active_on_discord_mobile ? 'phone' : d.active_on_discord_web ? 'browser' : '';
         $('#dSub').textContent = [u.username && `@${u.username}`, status !== 'offline' && where && `on ${where}`].filter(Boolean).join(' · ');
         const fallback = u.id ? Number((BigInt(u.id) >> 22n) % 6n) : 0;
