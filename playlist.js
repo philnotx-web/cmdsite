@@ -1,9 +1,9 @@
-// Generated from the Apple Music playlist "GTBSG" on 2026-12-08 by tools/update_playlist.py.
+// Generated from the Apple Music playlist "݁ᛪ༙ dg nr. 9 ᓚᘏᗢ" on 2026-12-10 by tools/update_playlist.py.
 // Each track plays its 30-second Apple preview unless it has a `file`: drop an mp3 into
 // this folder (or tracks/) and add  "file": "tracks/name.mp3"  to that track for full playback.
 // bg / fg / accent are the cover's own colours, used to print each track's record label.
 window.STOLE_PLAYLIST = {
-    name: 'GTBSG',
+    name: "݁ᛪ༙ dg nr. 9 ᓚᘏᗢ",
     url: 'https://music.apple.com/de/playlist/gtbsg/pl.u-xlyNNedsJEo4lpa',
     tracks: [
         {"id": "1616551625", "title": "Wrist Cry", "artist": "Bladee", "album": "Eversince", "ms": 234543, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/9f/72/69/9f7269c2-b56f-358c-2273-5378b7fcae83/mzaf_11843413610047640930.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/e9/f5/8c/e9f58c3f-d0ae-2dfb-e228-56c9077ee8f8/5054526812079.png/512x512bb.jpg", "bg": "#ffffff", "fg": "#28292a"},
@@ -164,5 +164,6 @@ window.STOLE_PLAYLIST = {
         {"id": "1145639638", "title": "Tuesday (feat. Danelle Sandoval)", "artist": "Burak Yeter", "album": "Tuesday (feat. Danelle Sandoval) - Single", "ms": 241875, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/4f/09/33/4f093316-2e5f-53a9-e68f-0fad40939428/mzaf_2341086616726684684.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/65/80/c5/6580c5a4-3e8e-f347-3685-edb021b281ea/190295980412.jpg/512x512bb.jpg", "bg": "#c39ab6", "fg": "#060106"},
         {"id": "1274153124", "title": "XO TOUR Llif3", "artist": "Lil Uzi Vert", "album": "Luv Is Rage 2", "ms": 182707, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/62/d3/14/62d314fd-31c7-2e0c-2a95-40b973ff7c4b/mzaf_12722152459391776859.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/fd/ff/4f/fdff4f0f-3710-4e54-1153-4618b6503c01/075679887979.jpg/512x512bb.jpg", "bg": "#2e2e2e", "fg": "#daddf7"},
         {"id": "6812862404", "title": "Daisy", "artist": "2hollis", "album": "Pirouette", "ms": 252973, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/a4/f9/65/a4f9658f-5037-21e2-e667-8bf565b3f178/mzaf_17006940663559501178.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/dd/1f/b4/dd1fb404-93e5-4259-8230-27dec2c70675/26UM1IM13151.rgb.jpg/512x512bb.jpg", "bg": "#f6e7e3", "fg": "#2e2c31", "accent": "#501e1e"},
+        {"id": "1616552021", "title": "Freeze", "artist": "Bladee", "album": "Gluee", "ms": 175309, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/b3/1f/c9/b31fc9c6-83e9-c544-ab56-0f162be55cd2/mzaf_11356543836635605342.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/9e/52/1a/9e521acc-7c52-b3db-70b0-e8305f961ed6/7071245142858.png/512x512bb.jpg", "bg": "#9267df", "fg": "#131415", "accent": "#9267df"},
     ],
 };
