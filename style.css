@@ -61,6 +61,13 @@
     --glass-a: .5;
     --glass-edge: rgba(255, 255, 255, .9);
     --tt-rough: .72;
+    /* and the solid wordmark these: metal, roughness, thin-film colour, how much its face glows */
+    --wm-metal: 0;
+    --wm-rough: .5;
+    --wm-film: 0;
+    --wm-thick: 400;
+    --wm-lit: .12;
+    --wm-side-lit: 0;
 }
 
 :root[data-theme="dark"] {
@@ -77,6 +84,7 @@
     --on-accent: #111214;
     --bar: #f26b38;
     --wm-dot: #b9775b;
+    --wm-lit: .45;
     --wm-tld: #5f6b78;
     --bar-track: rgba(255, 255, 255, .06);
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px -16px rgba(0, 0, 0, .6);
@@ -142,6 +150,10 @@
     --on-accent: #04130c;
     --bar: #5ef0b0;
     --wm-dot: #6ff3c0;
+    --wm-metal: .25;
+    --wm-rough: .25;
+    --wm-film: .9;
+    --wm-lit: .5;
     --wm-tld: #8d80ff;
     --bar-track: rgba(255, 255, 255, .08);
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 18px 40px -18px rgba(0, 0, 0, .7);
@@ -174,6 +186,10 @@
     --on-accent: #ffffff;
     --bar: #3445ff;
     --wm-dot: #3445ff;
+    --wm-ink: #23272f;
+    --wm-metal: 1;
+    --wm-rough: .14;
+    --wm-lit: .3;
     --wm-tld: #6a7079;
     --bar-track: rgba(10, 12, 16, .08);
     --shadow: 0 1px 2px rgba(10, 12, 16, .06), 0 14px 34px -14px rgba(10, 12, 16, .3), inset 0 1px 0 rgba(255, 255, 255, .7);
@@ -205,6 +221,11 @@
     --on-accent: #ffffff;
     --bar: #a34bff;
     --wm-dot: #ff5aa8;
+    --wm-metal: .35;
+    --wm-rough: .22;
+    --wm-film: 1;
+    --wm-thick: 360;
+    --wm-lit: .3;
     --wm-tld: #3f83ff;
     --bar-track: rgba(23, 20, 31, .07);
     --shadow: 0 1px 2px rgba(60, 40, 90, .05), 0 14px 34px -16px rgba(60, 40, 90, .22), inset 0 1px 0 rgba(255, 255, 255, .8);
@@ -221,21 +242,95 @@
     --tt-rough: .38;
 }
 
-/* while bg.js paints: the page lets it through, the surfaces frost it */
+/* cyber: a record the size of a city behind the page (cyber.js). Machined, dark steel; ice for what
+   can be used, amber for what's on, as on instrument panels. Its panels are solid: frosting what
+   moves behind them all the time would cost more than the whole city */
+:root[data-theme="cyber"] {
+    color-scheme: dark;
+    --bg: #05070b;
+    --surface: rgba(10, 14, 20, .9);
+    --surface-2: rgba(150, 195, 235, .09);
+    --ink: #eaf2f8;
+    --ink-2: #b2c0cd;
+    --ink-3: #92a3b3;
+    --line: rgba(150, 200, 240, .14);
+    --line-2: rgba(150, 200, 240, .3);
+    --accent: #7fe0ff;
+    --on-accent: #04121a;
+    --bar: #7fe0ff;
+    --wm-dot: #ffb547;
+    --wm-side: #1b86b0;
+    --wm-metal: .3;
+    --wm-rough: .3;
+    --wm-lit: .5;
+    --wm-side-lit: .55;
+    --wm-tld: #7fe0ff;
+    --bar-track: rgba(150, 200, 240, .13);
+    --shadow: 0 1px 0 rgba(170, 220, 255, .07) inset, 0 18px 40px -20px rgba(0, 0, 0, .9);
+    --shadow-lift: 0 1px 0 rgba(170, 220, 255, .12) inset, 0 26px 50px -20px rgba(0, 0, 0, .95);
+    --offline: #6b7885;
+    --tt-body: #1b222c;
+    --tt-mat: #07090d;
+    --tt-trim: #2d3744;
+    --tt-arm: #d3e0ec;
+    --tt-metal: .9;
+    --tt-rough: .46;
+    --glass: 26 34 44;
+    --glass-tint: #26323f;
+    --glass-a: .55;
+    --glass-edge: rgba(150, 215, 255, .3);
+}
+
+/* while bg.js paints (fx-on) or cyber.js does (fx-cyber): the page lets it through. Over bg.js the surfaces frost it. */
 .backdrop { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; display: block; pointer-events: none; }
-html:not(.fx-on) .backdrop { display: none; }
-html.fx-on body { background: transparent; }
+html:not(.fx-on) .backdrop:not(.backdrop-cyber), html:not(.fx-cyber) .backdrop-cyber { display: none; }
+html:is(.fx-on, .fx-cyber) body { background: transparent; }
 html.fx-on .card, html.fx-on .themes {
     -webkit-backdrop-filter: blur(22px) saturate(1.5);
     backdrop-filter: blur(22px) saturate(1.5);
 }
 html.fx-on[data-theme="aurora"] .card { box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .06); }
 /* the folded playlist fades out into the backdrop, not into a colour */
-html.fx-on .pl-wrap:not(.is-open):not(.is-filtered) { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 130px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 130px), transparent); }
-html.fx-on .pl-wrap:not(.is-open):not(.is-filtered)::after { display: none; }
+html:is(.fx-on, .fx-cyber) .pl-wrap:not(.is-open):not(.is-filtered) { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 130px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 130px), transparent); }
+html:is(.fx-on, .fx-cyber) .pl-wrap:not(.is-open):not(.is-filtered)::after { display: none; }
 /* the big words get a little lift off the moving ground */
 html.fx-on[data-theme="chrome"] .wordmark, html.fx-on[data-theme="holo"] .wordmark { text-shadow: 0 1px 0 rgba(255, 255, 255, .55); }
 html.fx-on[data-theme="aurora"] .wordmark { text-shadow: 0 0 40px rgba(110, 240, 190, .12); }
+
+/* cyber (its world comes from cyber.js): no frosting, which would cost more than it shows; milled corners instead of round ones, the logo's typeface for the big words */
+:root[data-theme="cyber"] .wordmark { font-family: 'Tektur', 'Inter', sans-serif; font-weight: 700; letter-spacing: -.045em; }
+:root[data-theme="cyber"] .crate-name { font-family: 'Tektur', 'Inter', ui-sans-serif, system-ui, sans-serif; font-weight: 700; letter-spacing: -.02em; }
+:root[data-theme="cyber"] .card { border-radius: 8px; border-color: var(--line-2); }
+:root[data-theme="cyber"] .btn, :root[data-theme="cyber"] .search, :root[data-theme="cyber"] .view-pick, :root[data-theme="cyber"] .live, :root[data-theme="cyber"] .live-play, :root[data-theme="cyber"] .d-status { border-radius: 5px; }
+:root[data-theme="cyber"] .vp { border-radius: 3px; }
+:root[data-theme="cyber"] .ico, :root[data-theme="cyber"] .np-art, :root[data-theme="cyber"] .dact, :root[data-theme="cyber"] .song-cover, :root[data-theme="cyber"] .wall-item { border-radius: 5px; }
+:root[data-theme="cyber"] .link::before { border-radius: 6px; }
+:root[data-theme="cyber"] .term { border-radius: 8px; }
+:root[data-theme="cyber"] .btn, :root[data-theme="cyber"] .search, :root[data-theme="cyber"] .view-pick { background: rgba(8, 11, 16, .9); }
+:root[data-theme="cyber"] .btn:hover, :root[data-theme="cyber"] .btn.is-done { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+:root[data-theme="cyber"] .vp[aria-checked="true"], :root[data-theme="cyber"] .live-play { background: var(--accent); color: var(--on-accent); }
+/* words that would stand right on the streets: the songs' names get a plate, the headings a patch of haze */
+:root[data-theme="cyber"] .song { gap: 0; }
+:root[data-theme="cyber"] .song-text { margin: -4px 0 0; padding: 12px 10px 9px; border: 1px solid var(--line-2); border-top: 0; border-radius: 0 0 6px 6px; background: var(--surface); }
+:root[data-theme="cyber"] .crate-head, :root[data-theme="cyber"] .played > .sec-head { position: relative; isolation: isolate; }
+:root[data-theme="cyber"] .crate-head::before, :root[data-theme="cyber"] .played > .sec-head::before {
+    content: '';
+    position: absolute;
+    inset: -28px -48px -22px;
+    z-index: -1;
+    border-radius: 60px;
+    background: rgba(5, 7, 11, .74);
+    -webkit-mask: linear-gradient(90deg, transparent, #000 60px calc(100% - 60px), transparent), linear-gradient(transparent, #000 34px calc(100% - 30px), transparent);
+    -webkit-mask-composite: source-in;
+    mask: linear-gradient(90deg, transparent, #000 60px calc(100% - 60px), transparent), linear-gradient(transparent, #000 34px calc(100% - 30px), transparent);
+    mask-composite: intersect;
+    pointer-events: none;
+}
+:root[data-theme="cyber"] .song.is-current .song-cover { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent), 0 0 34px -4px rgba(127, 224, 255, .5); }
+/* at the end of the page there's room to see what it was all along */
+@media (prefers-reduced-motion: no-preference) {
+    :root[data-theme="cyber"] .foot { margin-top: clamp(260px, 62vh, 640px); }
+}
 
 /* the motion: two curves, used everywhere */
 :root {
@@ -414,6 +509,7 @@ button, input { font: inherit; color: inherit; }
 .theme-pick[data-pick="aurora"] i { background: radial-gradient(circle at 30% 75%, #5ef0b0, transparent 55%), radial-gradient(circle at 70% 35%, #8d80ff, transparent 60%), #05070d; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
 .theme-pick[data-pick="chrome"] i { background: linear-gradient(160deg, #ffffff 0%, #9aa0aa 38%, #f2f3f5 52%, #5d626b 70%, #e8eaee 100%); }
 .theme-pick[data-pick="holo"] i { background: conic-gradient(from 200deg, #ffd1ec, #c7d7ff, #c9fff1, #fff3c4, #f0c9ff, #ffd1ec); }
+.theme-pick[data-pick="cyber"] i { background: radial-gradient(circle, #ffb547 0 16%, #05070b 18% 30%, #7fe0ff 32% 38%, #0b1119 40% 58%, #7fe0ff 60% 64%, #0b1119 66%); box-shadow: inset 0 0 0 1px rgba(127, 224, 255, .4); }
 .theme-pick[aria-checked="true"] { box-shadow: 0 0 0 1.5px var(--ink); }
 
 /* a new theme opens as a circle from where it was picked */
@@ -435,7 +531,7 @@ button, input { font: inherit; color: inherit; }
     padding-top: 24px;
 }
 
-.hero-text { container-type: inline-size; }
+.hero-text { position: relative; container-type: inline-size; }
 
 /* stole.cc, as wide as its column; the dot and the cc each in their own colour */
 .wordmark {
@@ -450,6 +546,10 @@ button, input { font: inherit; color: inherit; }
     overflow: hidden;
 }
 .wm-part { display: inline-block; animation: rise-in .7s var(--out) both; }
+/* the solid letters lie over the flat ones (turntable.js, createWordmark) and take their place */
+.wm-canvas { position: absolute; z-index: 0; pointer-events: none; visibility: hidden; }
+.wm-canvas.on { visibility: visible; }
+.wordmark.is-solid .wm-part { opacity: 0; }
 .wm-dot { color: var(--wm-dot); animation-delay: .05s; }
 .wm-tld { color: var(--wm-tld); animation-delay: .1s; }
 @keyframes rise-in { from { transform: translateY(105%); } }
@@ -579,6 +679,7 @@ button, input { font: inherit; color: inherit; }
     background: var(--surface-2);
 }
 .d-status:empty { display: none; }
+:root[data-theme="cyber"] .d-status { background: rgba(6, 9, 13, .88); color: var(--ink); }
 
 .d-acts { display: grid; gap: 8px; margin-top: 12px; }
 .d-acts:empty { display: none; }
@@ -615,7 +716,7 @@ button, input { font: inherit; color: inherit; }
     position: absolute;
     inset: 0;
     width: 100%;
-    height: 100%;
+    height: calc(100% + var(--room, 0px));  /* down into the room under the player, for the layers */
     opacity: 0;
     outline: none;
 }
@@ -625,6 +726,25 @@ button, input { font: inherit; color: inherit; }
     to { opacity: 1; transform: none; }
 }
 .tt-flat { opacity: 0; pointer-events: none; }
+/* while the deck comes apart, the player's card makes room for it */
+.player .live, .player .deck { position: relative; z-index: 1; translate: 0 var(--drop, 0px); }
+/* the words scroll on, the deck stays for a while (app.js, moveDeck) */
+@media (min-width: 961px) and (min-height: 620px) and (prefers-reduced-motion: no-preference) {
+    .hero:not(.no-scene) .hero-text { padding-bottom: 130vh; }
+}
+.tt-parts { position: absolute; inset: 0; pointer-events: none; }
+.tt-parts[hidden] { display: none; }
+.tt-parts svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.tt-parts polyline { fill: none; stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 900; stroke-dashoffset: 900; opacity: .7; transition: stroke-dashoffset .7s var(--out); }
+.tt-parts polyline.on { stroke-dashoffset: 0; }
+.tt-parts circle { fill: var(--accent); opacity: 0; transition: opacity .25s var(--out); }
+.tt-parts circle.on { opacity: 1; transition-delay: .3s; }
+.tt-part { position: absolute; left: 0; top: 0; width: 270px; }
+.tt-part b, .tt-part-text { display: block; opacity: 0; transform: translateX(-14px); transition: opacity .35s var(--out), transform .45s var(--out); }
+.tt-part b { margin-top: -.75em; font-size: 22px; font-weight: 600; line-height: 1.3; letter-spacing: -.015em; }
+.tt-part-text { margin-top: 2px; font-size: 14px; line-height: 1.45; color: var(--ink-2); text-wrap: pretty; }
+.tt-part.on b, .tt-part.on .tt-part-text { opacity: 1; transform: none; }
+.tt-part.on .tt-part-text { transition-delay: .06s; }
 .tt.no-3d .tt-flat { opacity: 1; pointer-events: auto; transition: opacity .4s var(--out); }
 
 /* a flat record for browsers without WebGL */
@@ -880,7 +1000,41 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.2); }
     transform: translateY(8px) scale(.85);
     transition: opacity .2s var(--out), transform .28s var(--out);
 }
-.song:hover .song-cover, .song:focus-visible .song-cover { transform: translateY(-4px); box-shadow: var(--shadow-lift); }
+.song:hover .song-cover, .song:focus-visible .song-cover { transform: perspective(640px) translateY(-4px) translateZ(18px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); box-shadow: var(--shadow-lift); }
+/* the light on the sleeve, where the pointer is */
+.song-cover::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(circle at var(--gx, 50%) var(--gy, 0%), rgba(255, 255, 255, .34), rgba(255, 255, 255, .08) 38%, transparent 62%);
+    opacity: 0;
+    transition: opacity .3s var(--out);
+    pointer-events: none;
+}
+@media (hover: hover) { .song:hover .song-cover::after { opacity: 1; } }
+/* and the record in it, which looks out at the side */
+.song { position: relative; }
+.song::before {
+    content: '';
+    position: absolute;
+    top: 3%;
+    right: 3%;
+    width: 94%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background:
+        conic-gradient(from 20deg, transparent 0 8%, rgba(255, 255, 255, .16) 13%, transparent 19% 50%, rgba(255, 255, 255, .12) 62%, transparent 70%),
+        repeating-radial-gradient(circle, #0b0c0e 0 1.5px, #1a1c20 1.5px 3px);
+    box-shadow: 0 10px 24px -12px rgba(0, 0, 0, .7);
+    opacity: 0;
+    transition: transform .5s var(--out), opacity .2s var(--out);
+    pointer-events: none;
+}
+@media (hover: hover) {
+    .pl li:hover { z-index: 1; position: relative; }
+    .song:hover::before { opacity: 1; transform: translateX(24%) rotate(70deg); }
+}
 .song:hover .song-cover img { transform: scale(1.04); }
 .song:hover .song-play, .song:focus-visible .song-play { opacity: 1; transform: none; }
 .song:active .song-cover { transform: translateY(-1px) scale(.985); transition-duration: .15s; }
@@ -1411,6 +1565,70 @@ kbd {
 
 .reveal { opacity: 0; transform: translateY(16px); transition: opacity .5s var(--out), transform .6s var(--out); }
 .reveal.in { opacity: 1; transform: none; }
+
+/* ---- the page moves in space as it scrolls -------------------------------------------------
+   Tied to the scrolling itself and run by the browser's compositor, so no script takes part.
+   Where a browser can't do that yet, the sections fade in once (above). `backwards` only: once a
+   thing has arrived the animation lets go of it, and hovering works as ever. */
+
+@supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+        .reveal { opacity: 1; transform: none; transition: none; }
+
+        /* the headings stand up out of the page */
+        .crate-head > div:first-child, .played > .sec-head {
+            transform-origin: 0 100%;
+            animation: stand-up linear backwards;
+            animation-timeline: view();
+            animation-range: entry 0% cover 30%;
+        }
+        @keyframes stand-up { from { opacity: 0; transform: perspective(900px) translateY(50px) rotateX(-72deg); } }
+
+        /* the covers come up row by row as if on a drum, each a little after the one before it, and
+           go over the top the same way. (`clip`, because a box with overflow: hidden would count as
+           what scrolls.) */
+        .pl-wrap { overflow: visible clip; }
+        .crate .pl li, .crate.in .pl li {
+            opacity: 1;
+            animation: drum-in linear backwards, drum-out linear forwards;
+            animation-delay: 0s;
+            animation-timeline: view(), view();
+            animation-range: entry calc(var(--c, 0) * 45%) cover calc(26% + var(--c, 0) * 9%), exit 0% exit 100%;
+        }
+        .crate.in .pl li:focus-within { animation: none; }
+        @keyframes drum-in { from { opacity: 0; transform: perspective(900px) translateY(90px) translateZ(-260px) rotateX(-62deg) rotateY(14deg); } }
+        @keyframes drum-out { to { opacity: 0; transform: perspective(900px) translateY(40px) translateZ(-220px) rotateX(58deg); } }
+
+        /* the terminal swings in from the side. It's tied to the block it stands in, not to itself: it
+           sticks to the top while a long list goes by, which would stretch its own way in. */
+        .crate-body { view-timeline: --crate block; }
+        .crate .term:not(.is-max) { opacity: 1; }
+        .crate.in .term:not(.is-max, .is-away) {
+            transform-origin: 100% 50%;
+            animation: swing-in linear backwards;
+            animation-timeline: --crate;
+            animation-range: entry 20px entry 460px;
+        }
+        .crate.in .term:is(.is-max, .is-away) { animation: none; }
+        @keyframes swing-in { from { opacity: 0; transform: perspective(1200px) translateZ(-220px) rotateY(-46deg) rotateX(10deg); } }
+
+        /* recently played: the card tips up, its rows come forward one by one */
+        .played-card {
+            transform-origin: 50% 0;
+            animation: tip-up linear backwards;
+            animation-timeline: view();
+            animation-range: entry 0% entry 60%;
+        }
+        @keyframes tip-up { from { opacity: 0; transform: perspective(1200px) translateY(80px) rotateX(-34deg) scale(.94); } }
+        .played.in .played-list .row {
+            animation: come-forward linear backwards;
+            animation-delay: 0s;
+            animation-timeline: view();
+            animation-range: entry 0% entry 260%;
+        }
+        @keyframes come-forward { from { opacity: 0; transform: perspective(700px) translateZ(-160px) rotateX(-40deg); } }
+    }
+}
 
 /* ---- narrow screens ----------------------------------------------------------------- */
 

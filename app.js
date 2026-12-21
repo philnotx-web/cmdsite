@@ -70,12 +70,14 @@
 
     // ---- theme ---------------------------------------------------------------------
 
-    const THEMES = ['light', 'dark', 'sky', 'aurora', 'chrome', 'holo'];
+    const THEMES = ['light', 'dark', 'sky', 'aurora', 'chrome', 'holo', 'cyber'];
     const systemDark = matchMedia('(prefers-color-scheme: dark)');
     const themeColor = $('meta[name="theme-color"]');
     let turntable = null;
     let miniEq = null;  // the little equalizer at the top left
+    let wordmark = null;  // stole.cc as solid letters, over the flat ones
     let backdrop = null;  // the moving backdrop of the aurora, chrome and holo themes (bg.js)
+    let world = null;     // and the 3D one of the cyber theme (cyber.js)
 
     function applyTheme(t, save) {
         root.dataset.theme = t;
@@ -83,8 +85,10 @@
         $$('.theme-pick').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.pick === t)));
         themeColor.content = getComputedStyle(root).getPropertyValue('--bg').trim();
         turntable?.setTheme(readTurntableColors());
+        wordmark?.setTheme(readWordmarkColors());
         miniEq?.theme();
         backdrop?.theme(t);
+        world?.theme(t);
     }
     function readTurntableColors() {
         const cs = getComputedStyle(root);
@@ -93,6 +97,15 @@
             body: v('--tt-body'), mat: v('--tt-mat'), trim: v('--tt-trim'), accent: v('--accent'), arm: v('--tt-arm'),
             ink: v('--ink-3'), inkStrong: v('--ink-2'), metal: parseFloat(v('--tt-metal')), rough: parseFloat(v('--tt-rough')),
             dark: cs.colorScheme === 'dark' || cs.getPropertyValue('color-scheme').trim() === 'dark',
+        };
+    }
+    function readWordmarkColors() {
+        const cs = getComputedStyle(root);
+        const v = (n) => cs.getPropertyValue(n).trim();
+        return {
+            ink: v('--wm-ink') || v('--ink'), dot: v('--wm-dot'), tld: v('--wm-tld'), side: v('--wm-side'),
+            metal: parseFloat(v('--wm-metal')), rough: parseFloat(v('--wm-rough')), film: parseFloat(v('--wm-film')), thick: parseFloat(v('--wm-thick')),
+            lit: parseFloat(v('--wm-lit')), sideLit: parseFloat(v('--wm-side-lit')), dark: cs.colorScheme === 'dark',
         };
     }
     // a new theme opens as a circle from where it was picked (or the middle, from the keyboard)
@@ -209,12 +222,15 @@
         else audio.volume = v;
     }
     applyVolume();
-    volIn.addEventListener('input', () => {
-        vol = +volIn.value;
+    function setVol(v, from) {
+        vol = clamp(Math.round(v), 0, 100);
+        volIn.value = vol;
         paintRange(volIn);
         applyVolume();
         store.set('stole:vol', String(vol));
-    });
+        if (from !== 'deck') turntable?.setVolume(vol / 100); // the fader on the deck follows
+    }
+    volIn.addEventListener('input', () => setVol(+volIn.value));
 
     async function play() {
         ensureAudioGraph();
@@ -236,6 +252,7 @@
         playBtn.setAttribute('aria-label', p ? 'Pause' : 'Play');
         if ('mediaSession' in navigator) navigator.mediaSession.playbackState = p ? 'playing' : 'paused';
         turntable?.setPlaying(p);
+        wordmark?.setPlaying(p);
         flatRecord.classList.toggle('is-spinning', p && !turntable && !reduceMotion.matches);
     }
 
@@ -457,15 +474,36 @@
     if (PLAYLIST.url) plOpen.href = PLAYLIST.url; else plOpen.hidden = true;
 
     const crate = plWrap.closest('.crate');
+    let columns = 0;
     function measureFold() {
         const first = plList.firstElementChild;
         if (!first || !first.offsetHeight) return;  // the grid is hidden (the wall is showing): keep the last measure
+        const n = getComputedStyle(plList).gridTemplateColumns.split(' ').length;
+        if (n !== columns) { columns = n; plRows.forEach((card, i) => card.parentElement.style.setProperty('--c', String((i % n) / n))); }
         const gap = parseFloat(getComputedStyle(plList).rowGap) || 0;
         // set on the whole section: the terminal beside the grid is as tall as the folded grid
         crate.style.setProperty('--fold', `${Math.round(first.offsetHeight * 2.6 + gap * 2)}px`);
     }
     if ('ResizeObserver' in window) new ResizeObserver(measureFold).observe(plList);
     measureFold();
+
+    // under the mouse a cover leans towards the pointer, with the light sliding over it
+    if (matchMedia('(hover: hover)').matches && !reduceMotion.matches) {
+        let cover = null, box = null;
+        plList.addEventListener('pointermove', (e) => {
+            if (e.pointerType !== 'mouse') return;
+            const song = e.target.closest('.song');
+            if (!song) { cover = null; return; }
+            // measured once per cover (the button, which doesn't lean), and again after scrolling
+            if (cover !== song.firstElementChild) { cover = song.firstElementChild; box = song.getBoundingClientRect(); }
+            const x = clamp((e.clientX - box.left) / box.width, 0, 1), y = clamp((e.clientY - box.top) / box.width, 0, 1);
+            cover.style.setProperty('--ry', `${((x - .5) * 26).toFixed(1)}deg`);
+            cover.style.setProperty('--rx', `${((.5 - y) * 22).toFixed(1)}deg`);
+            cover.style.setProperty('--gx', `${(x * 100).toFixed(0)}%`);
+            cover.style.setProperty('--gy', `${(y * 100).toFixed(0)}%`);
+        }, { passive: true });
+        addEventListener('scroll', () => { cover = null; }, { passive: true });
+    }
 
     // opening and folding the grid: its height glides between the two
     function setOpen(open, animate = true) {
@@ -685,21 +723,37 @@
     // the backdrop is loaded only for a theme that has one, and kept once it is
     const wantBackdrop = (t) => {
         if (backdrop || !['aurora', 'chrome', 'holo'].includes(t)) return;
-        backdrop = { theme() {} };  // a stand-in until the module is here
+        backdrop = { theme() {}, scroll() {} };  // a stand-in until the module is here
         import('./bg.js').then(({ createBackdrop }) => {
             backdrop = createBackdrop({ audio: termAudio, reduceMotion });
             backdrop.theme(root.dataset.theme);
+            backdrop.scroll(way.now);
         }).catch(() => { backdrop = null; });
     };
+    const wantWorld = (t) => {
+        if (world || t !== 'cyber') return;
+        world = { theme() {}, scroll() {} };
+        import('./cyber.js').then(({ createCyber }) => {
+            world = createCyber({ audio: termAudio, reduceMotion });
+            world.scroll(way.now);
+            world.theme(root.dataset.theme);
+        }).catch(() => { world = null; });
+    };
     wantBackdrop(root.dataset.theme);
-    new MutationObserver(() => wantBackdrop(root.dataset.theme)).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    wantWorld(root.dataset.theme);
+    new MutationObserver(() => { wantBackdrop(root.dataset.theme); wantWorld(root.dataset.theme); }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
 
     import('./mini-eq.js')
         .then(({ createMiniEq }) => { miniEq = createMiniEq($('#miniEq'), { reduceMotion, audio: termAudio }); })
         .catch(() => {});
 
+    let markDeckUp;
+    const deckUp = new Promise((ok) => { markDeckUp = ok; });
     deckModule
-        .then(({ createTurntable }) => createTurntable(ttHost, { onToggle: toggle, colors: readTurntableColors(), reduceMotion }))
+        .then(({ createTurntable }) => createTurntable(ttHost, {
+            onToggle: toggle, colors: readTurntableColors(), reduceMotion, audio: termAudio,
+            volume: vol / 100, onVolume: (v) => setVol(v * 100, 'deck'), onParts: (k, at) => showParts(k, at),
+        }))
         .then((tt) => {
             turntable = tt;
             if (current) { tt.setTrack(current, false); renderPlayedInfo(); renderTime(); }
@@ -707,36 +761,153 @@
             flatRecord.classList.remove('is-spinning');
             // shown once the first record is on, cover and all (or after a moment, if the cover is slow)
             Promise.race([tt.ready, new Promise((ok) => setTimeout(ok, 1500))])
-                .then(() => requestAnimationFrame(() => ttHost.classList.add('is-3d')));
-            setTimeout(queueScrollTurn, 950); // once it has turned in
+                .then(() => requestAnimationFrame(() => { ttHost.classList.add('is-3d'); markDeckUp(); }));
+            setTimeout(() => way.on(moveDeck), 950); // once it has turned in
         })
         .catch((err) => {
             console.warn('3D turntable unavailable:', err);
             ttHost.classList.add('no-3d'); // the flat record
+            $('.hero').classList.add('no-scene');
             flatRecord.classList.toggle('is-spinning', playing && !reduceMotion.matches);
         });
 
-    // ---- on phones the deck turns as the page scrolls past it ---------------------------------
-    // From a little turned one way as it comes up the screen to the other way as it leaves.
+    // ---- the way down the page ------------------------------------------------------------------
+    // Where the page is scrolled to, as the 3D things want it: dive goes 0 to 1 over the first part,
+    // rise 0 to 1 over the last stretch. The places are measured when the layout changes, not while
+    // scrolling, so a scroll never has to wait for the layout.
 
-    const scrollTurnQuery = matchMedia('(max-width: 960px), (hover: none)');
-    let scrollTurnQueued = false;
-    function scrollTurn() {
-        scrollTurnQueued = false;
-        if (!turntable) return;
-        if (!scrollTurnQuery.matches || reduceMotion.matches) { turntable.setTurn(null); return; }
-        const r = ttHost.getBoundingClientRect();
-        const p = clamp((innerHeight - r.top) / (innerHeight + r.height), 0, 1);
-        turntable.setTurn(-.4 + .8 * p, .13 - .21 * p);
+    const way = (() => {
+        const now = { dive: 0, rise: 0, px: 0 };
+        const listeners = new Set();
+        let crateTop = 1, end = 1, vh = innerHeight, queued = false;
+        function measure() {
+            vh = innerHeight;
+            crateTop = $('.crate').getBoundingClientRect().top + scrollY;
+            end = Math.max(1, root.scrollHeight - vh);
+            measureStage();
+            update();
+        }
+        function update() {
+            queued = false;
+            const y = scrollY;
+            now.px = y;
+            now.dive = clamp(y / Math.max(1, crateTop - vh * .3), 0, 1);
+            now.rise = clamp(1 - (end - y) / Math.min(vh * 1.25, end * .5), 0, 1);
+            listeners.forEach((fn) => fn(now));
+        }
+        const queue = () => { if (!queued) { queued = true; requestAnimationFrame(update); } };
+        addEventListener('scroll', queue, { passive: true });
+        addEventListener('resize', measure, { passive: true });
+        if ('ResizeObserver' in window) new ResizeObserver(measure).observe(document.body);
+        requestAnimationFrame(measure);
+        return { now, on(fn) { listeners.add(fn); fn(now); } };
+    })();
+    // the wordmark, once the deck is up: the letters push out of the page and stand there solid
+    // (not for whoever asked for less motion: they keep the flat ones)
+    deckModule.then(async ({ createWordmark }) => {
+        if (reduceMotion.matches) return;
+        await Promise.race([deckUp, new Promise((ok) => setTimeout(ok, 3000))]);
+        await document.fonts?.ready;
+        wordmark = createWordmark($('.wordmark'), { colors: readWordmarkColors(), reduceMotion, audio: termAudio });
+        await wordmark.show();
+        wordmark.setPlaying(playing);
+        let tall = 1;
+        const size = () => { tall = $('.wordmark').offsetHeight * 2.4; };
+        size();
+        addEventListener('resize', size, { passive: true });
+        way.on(({ px }) => wordmark.setAway(px / tall));
+    }).catch((err) => { wordmark = null; console.warn('3D wordmark unavailable:', err); });
+
+    // ---- the deck and the scrolling -------------------------------------------------------------
+    // Beside the words (wide screens) it stays where it is while they scroll away, and comes apart
+    // layer by layer: from the record down to the feet, each with its name, then back together before
+    // the playlist comes. On phones it's in pieces as it comes up the screen, puts itself together on
+    // the way to the middle, and turns a little as it leaves.
+
+    const sceneQuery = matchMedia('(min-width: 961px) and (min-height: 620px) and (prefers-reduced-motion: no-preference)');
+    const narrowQuery = matchMedia('(max-width: 960px), (hover: none)');
+    const ease = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+    const stage = { from: 0, to: 1, extra: 0, textEnd: 0, top: 0, h: 1 };
+    function measureStage() {
+        const y = scrollY, hero = $('.hero'), box = hero.getBoundingClientRect(), cs = getComputedStyle(hero);
+        const h = player.offsetHeight;
+        stage.from = box.top + y + parseFloat(cs.paddingTop) - 16;
+        stage.to = Math.max(stage.from + 1, box.bottom + y - parseFloat(cs.paddingBottom) - h - 16);
+        stage.h = ttHost.offsetHeight;
+        stage.top = ttHost.getBoundingClientRect().top + y;
+        const last = $('.hero-text').lastElementChild.getBoundingClientRect();
+        stage.textEnd = last.bottom + y;
+        // the room under the player: the canvas reaches down into it, and the player's card moves there
+        const extra = sceneQuery.matches ? clamp(innerHeight - 32 - h, 0, 260) : 0;
+        if (extra !== stage.extra) {
+            stage.extra = extra;
+            player.style.setProperty('--room', `${extra}px`);
+            turntable?.refit();
+        }
     }
-    const queueScrollTurn = () => {
-        if (scrollTurnQueued) return;
-        scrollTurnQueued = true;
-        requestAnimationFrame(scrollTurn);
-    };
-    addEventListener('scroll', queueScrollTurn, { passive: true });
-    addEventListener('resize', queueScrollTurn, { passive: true });
-    scrollTurnQuery.addEventListener('change', queueScrollTurn);
+    const partList = [
+        ['record', 'Record', () => (current ? `${current.title}, ${current.artist}. The cover is pressed right into it.` : '')],
+        ['mat', 'Slipmat', () => 'Felt, so the record can glide.'],
+        ['platter', 'Platter', () => 'Turned aluminium at 33⅓ rpm. The dots on its rim are for checking the speed.'],
+        ['body', 'Top plate', () => 'The screen shows the song, the fader is the volume.'],
+        ['board', 'Motor', () => 'Twelve coils, no belt.'],
+        ['base', 'Base', () => 'Four feet and the light.'],
+    ];
+    const partsBox = $('#ttParts');
+    const parts = partList.map(([id, name, text]) => {
+        const box = el('div', 'tt-part'), line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline'), dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        const words = el('span', 'tt-part-text');
+        box.append(el('b', '', name), words);
+        dot.setAttribute('r', '3');
+        return { id, box, words, text, line, dot, on: false };
+    });
+    {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        parts.forEach((p) => { svg.append(p.line, p.dot); });
+        partsBox.append(svg, ...parts.map((p) => p.box));
+    }
+    // called by the deck after each picture while it's apart: where each layer is on its canvas
+    function showParts(k, at) {
+        const wide = sceneQuery.matches && k > .3;
+        if (partsBox.hidden === wide) {
+            partsBox.hidden = !wide;
+            if (wide) parts.forEach((p) => { p.words.textContent = p.text(); });
+        }
+        if (!wide) return;
+        const room = stage.h + stage.extra, left = -partsBox.offsetLeft - (ttHost.offsetLeft + player.offsetLeft - $('.hero-text').offsetLeft);
+        const under = stage.textEnd - scrollY - ttHost.getBoundingClientRect().top; // where the words above end
+        parts.forEach((p, i) => {
+            const y = room * (.1 + .8 * (i / (parts.length - 1)));
+            const on = k > .62 && y > under + 34;
+            if (on !== p.on) { p.on = on; p.box.classList.toggle('on', on); p.line.classList.toggle('on', on); p.dot.classList.toggle('on', on); }
+            p.box.style.transform = `translate(${left.toFixed(1)}px, ${y.toFixed(1)}px)`;
+            const x0 = left + 290, { x, y: ay } = at[p.id];
+            p.line.setAttribute('points', `${x0},${y.toFixed(1)} ${Math.max(x0 + 20, x - Math.abs(ay - y) - 24).toFixed(1)},${y.toFixed(1)} ${(x - 4).toFixed(1)},${ay.toFixed(1)}`);
+            p.dot.setAttribute('cx', x.toFixed(1));
+            p.dot.setAttribute('cy', ay.toFixed(1));
+        });
+    }
+    function moveDeck({ px }) {
+        if (!turntable) return;
+        if (reduceMotion.matches) { turntable.setTurn(null); turntable.setExplode(0); return; }
+        if (sceneQuery.matches) {
+            const p = clamp((px - stage.from) / (stage.to - stage.from), 0, 1);
+            const k = ease(.06, .5, p) * (1 - ease(.7, .97, p));
+            turntable.setTurn(null);
+            turntable.setExplode(k, -.5 * ease(.05, .42, p) + .95 * ease(.42, .8, p) - .45 * ease(.78, 1, p));
+            player.style.setProperty('--drop', `${(stage.extra * ease(.04, .3, p) * (1 - ease(.8, .99, p))).toFixed(1)}px`);
+            return;
+        }
+        player.style.setProperty('--drop', '0px');
+        if (!narrowQuery.matches) { turntable.setTurn(null); turntable.setExplode(0); return; }
+        const p = clamp((innerHeight - (stage.top - px)) / (innerHeight + stage.h), 0, 1);
+        const k = 1 - ease(.16, .5, p);
+        turntable.setTurn(-.4 + .8 * p, .13 - .21 * p);
+        turntable.setExplode(k, -.35 * k);
+    }
+
+    measureStage();
+    way.on((at) => { world?.scroll(at); backdrop?.scroll(at); });
 
     // ---- the terminal beside the playlist ------------------------------------------------------
     // When it first comes into view, ./helix types itself out and runs. A click on the screen (or
@@ -1089,7 +1260,7 @@
         let hist = [];
         try { hist = JSON.parse(store.get('stole:term:history') || '[]'); } catch { hist = []; }
         let histAt = hist.length, outTimer = 0;
-        const THEME_NAMES = ['light', 'dark', 'sky', 'aurora', 'chrome', 'holo'];
+        const THEME_NAMES = THEMES;
         const FILES = { 'about.txt': 1, 'contact.txt': 1, 'playlist.m3u': 1 };
 
         function showOut(keep) {

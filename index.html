@@ -33,7 +33,7 @@
         (function () {
             var t = null;
             try { t = localStorage.getItem('stole:theme'); } catch (e) {}
-            if (!/^(light|dark|sky|aurora|chrome|holo)$/.test(t || '')) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            if (!/^(light|dark|sky|aurora|chrome|holo|cyber)$/.test(t || '')) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
             document.documentElement.dataset.theme = t;
         })();
     </script>
@@ -61,6 +61,7 @@
                 <button class="theme-pick" type="button" role="radio" data-pick="aurora" aria-label="Aurora" title="Aurora"><i></i></button>
                 <button class="theme-pick" type="button" role="radio" data-pick="chrome" aria-label="Chrome" title="Chrome"><i></i></button>
                 <button class="theme-pick" type="button" role="radio" data-pick="holo" aria-label="Holo" title="Holo"><i></i></button>
+                <button class="theme-pick" type="button" role="radio" data-pick="cyber" aria-label="Cyber" title="Cyber"><i></i></button>
             </div>
         </div>
     </header>
@@ -143,6 +144,8 @@
                     <div class="tt-flat" id="ttFlat" aria-hidden="true">
                         <div class="flat-record" id="flatRecord"><img id="flatLabel" alt=""></div>
                     </div>
+                    <!-- names for the layers while the deck comes apart (app.js fills them in) -->
+                    <div class="tt-parts" id="ttParts" aria-hidden="true" hidden></div>
                 </div>
 
                 <!-- live: what's playing on the Mac right now (from the stole.cc Helper, through Lanyard), with a button to hear it here too -->
