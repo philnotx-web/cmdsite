@@ -21,7 +21,7 @@ import { reader } from './term/audio.js';
 const COMMON = `
 precision highp float;
 uniform vec2 u_res;
-uniform float u_time, u_bass, u_mid, u_high, u_beat, u_live;
+uniform float u_time, u_bass, u_mid, u_high, u_beat, u_live, u_scroll;
 uniform vec3 u_c1, u_c2, u_c3;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
@@ -51,15 +51,16 @@ void main() {
     vec2 uv = gl_FragCoord.xy / u_res;
     float asp = u_res.x / u_res.y;
     vec2 p = vec2(uv.x * asp, uv.y);
-    float t = u_time;
+    float t = u_time + u_scroll * 2.6;   // scrolling stirs the curtains
     // the sky, darkest at the top
     vec3 col = mix(vec3(0.018, 0.024, 0.05), vec3(0.006, 0.008, 0.02), uv.y);
     // stars, each twinkling at its own pace
-    vec2 cell = floor(p * 90.0);
+    vec2 sp = p - vec2(0.0, u_scroll * 0.1);   // and the stars drift by, far off
+    vec2 cell = floor(sp * 90.0);
     float h = hash(cell);
     if (h > 0.988) {
         vec2 c = (cell + 0.5 + 0.6 * (vec2(hash(cell + 7.1), hash(cell + 3.3)) - 0.5)) / 90.0;
-        float d = length(p - c) * u_res.y * 0.9;
+        float d = length(sp - c) * u_res.y * 0.9;
         float tw = 0.55 + 0.45 * sin(t * (1.0 + 3.0 * hash(cell + 1.7)) + h * 40.0);
         col += vec3(0.75, 0.82, 1.0) * exp(-d * d * 1.6) * tw * (0.25 + 0.75 * pow(fract(h * 97.0), 3.0)) * smoothstep(0.15, 0.5, uv.y);
     }
@@ -108,6 +109,7 @@ float field(vec2 p, float t) {
 }
 void main() {
     vec2 p = (gl_FragCoord.xy - 0.5 * u_res) / u_res.y * 1.7;
+    p.y -= u_scroll * 0.42;   // it lies deeper than the page: goes by at a quarter of the speed
     float t = u_time * 0.045 + u_bass * u_live * 0.04;
     float e = 0.012;
     float h = field(p, t), hx = field(p + vec2(e, 0.0), t), hy = field(p + vec2(0.0, e), t);
@@ -141,6 +143,7 @@ void main() {
 void main() {
     vec2 uv = gl_FragCoord.xy / u_res;
     vec2 p = (gl_FragCoord.xy - 0.5 * u_res) / u_res.y;
+    p.y -= u_scroll * 0.25;
     float t = u_time * 0.05;
     // the foil's crumple: slow, large
     vec2 w = vec2(fbm(p * 1.3 + vec2(t, -t * 0.7)), fbm(p * 1.3 + vec2(4.1 - t * 0.6, 2.7 + t)));
@@ -180,7 +183,7 @@ export function createBackdrop({ audio, reduceMotion }) {
     canvas.className = 'backdrop';
     canvas.setAttribute('aria-hidden', 'true');
     const gl = canvas.getContext('webgl', { antialias: false, alpha: false, depth: false, preserveDrawingBuffer: true, powerPreference: 'low-power' });
-    if (!gl) return { theme() {} };
+    if (!gl) return { theme() {}, scroll() {} };
     document.body.prepend(canvas);
 
     const buf = gl.createBuffer();
@@ -208,14 +211,14 @@ export function createBackdrop({ audio, reduceMotion }) {
         }
         if (p) {
             const u = {};
-            for (const k of ['u_res', 'u_time', 'u_bass', 'u_mid', 'u_high', 'u_beat', 'u_live', 'u_c1', 'u_c2', 'u_c3']) u[k] = gl.getUniformLocation(p, k);
+            for (const k of ['u_res', 'u_time', 'u_bass', 'u_mid', 'u_high', 'u_beat', 'u_live', 'u_scroll', 'u_c1', 'u_c2', 'u_c3']) u[k] = gl.getUniformLocation(p, k);
             p.u = u;
         }
         return (programs[name] = p);
     }
 
     const a = reader();
-    let current = null, raf = 0, last = 0, clock = 0, w = 0, h = 0;
+    let current = null, raf = 0, last = 0, clock = 0, w = 0, h = 0, depth = 0, depthTo = 0;
     const t0 = performance.now();
 
     function size() {
@@ -244,6 +247,8 @@ export function createBackdrop({ audio, reduceMotion }) {
         gl.uniform1f(u.u_high, a.high);
         gl.uniform1f(u.u_beat, reduceMotion.matches ? 0 : a.beat);
         gl.uniform1f(u.u_live, a.live);
+        depth += (depthTo - depth) * (1 - Math.exp(-dt / 0.09));
+        gl.uniform1f(u.u_scroll, reduceMotion.matches ? 0 : depth);
         gl.uniform3fv(u.u_c1, c(0.1));
         gl.uniform3fv(u.u_c2, c(0.5));
         gl.uniform3fv(u.u_c3, c(0.9));
@@ -264,6 +269,8 @@ export function createBackdrop({ audio, reduceMotion }) {
     addEventListener('resize', () => { if (current) { size(); draw(performance.now()); } });
 
     return {
+        // how far down the page is, in screens
+        scroll({ px }) { depthTo = px / Math.max(1, innerHeight); },
         theme(name) {
             const fx = name in SHADERS ? name : null;
             if (fx === current) return;

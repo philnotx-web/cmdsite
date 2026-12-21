@@ -7,27 +7,36 @@
 // The page drives it through the object createTurntable() returns; it calls back when the
 // record or the start key is tapped. Every movement is a keyframed tween (fixed duration,
 // easing curve), and it only renders while something moves.
+//
+// The deck is built the way a real one is, in layers: the base with its feet, the board with the
+// direct-drive motor on it, the body, the platter, the mat, the record, and the arm on its own
+// foot. setExplode() lifts them apart to show what's inside; the insides are built the first time
+// that's asked for.
 
 import {
     WebGLRenderer, Scene, PerspectiveCamera, Group, Mesh, Color, Vector2, Vector3, Plane, Raycaster,
     MeshPhysicalMaterial, MeshStandardMaterial, MeshBasicMaterial,
     CylinderGeometry, CircleGeometry, PlaneGeometry, SphereGeometry, ExtrudeGeometry, LatheGeometry, TubeGeometry, Shape,
-    CatmullRomCurve3,
+    CatmullRomCurve3, TorusGeometry, ShapePath, BoxGeometry, InstancedMesh, Matrix4, BufferGeometry, LineBasicMaterial, LineSegments, Path,
     DirectionalLight, PMREMGenerator, CanvasTexture, DataTexture, Euler,
     SRGBColorSpace, NeutralToneMapping, PCFShadowMap, RGBAFormat, LinearFilter, LinearMipmapLinearFilter,
     RepeatWrapping, BackSide, DoubleSide, Quaternion,
 } from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { reader } from '../../term/audio.js';
+import { pacer } from '../../term/pace.js';
+import { GLYPHS } from './glyphs.js';
 
 const SPIN = 200;              // deg/s: 33⅓ rpm
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 
 // layout
-const PLINTH = { w: 46, d: 35, h: 4.2, r: 2.4, bevel: .45 };
+const PLINTH = { w: 46, d: 35, h: 4.2, r: 2.4, bevel: .3 };
+const WELL = 16.2;                      // the opening in the body the platter sits in (any wider and it cuts the edge)
 const C = new Vector3(-6, 0, .3);       // platter centre
-const PLATTER = { r: 15.9, y0: .25, h: 1.7 };
+const PLATTER = { r: 15.9, y0: -.7, h: 1.7 };  // it sits half sunk into its well
 const MAT_TOP = PLATTER.y0 + PLATTER.h + .2;
 const RECORD = { r: 15, h: .2 };
 const RECORD_TOP = MAT_TOP + RECORD.h;
@@ -46,8 +55,32 @@ const EASE = {
 const smooth = (cur, target, dt, tau) => cur + (target - cur) * (1 - Math.exp(-dt / tau));
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
+// how far each layer travels when the deck comes apart (cm), and over which part of the way
+const APART = { base: -14.5, board: -8.6, platter: 6.4, mat: 9.8, disc: 13.6, arm: 4.6 };
+// (from the outside in: whatever lies on top is off before what's under it moves, or they'd go through each other)
+const APART_WHEN = { base: [0, .8], board: [.1, .92], platter: [.2, 1], mat: [.12, .94], disc: [.04, .86], arm: [0, .8] };
+
 // how far the deck turns when dragged (radians)
 const TURN = { yaw: .42, tiltUp: .16, tiltDown: -.1 };
+
+// the room the metal mirrors: a photographer's, dim, with a big soft light overhead, long strips
+// either side and a low one at the back. The strips are what draws the bright lines along edges
+function studio() {
+    const room = new Scene();
+    const add = (w, h, d, x, y, z, v) => {
+        const m = new Mesh(new BoxGeometry(w, h, d), new MeshBasicMaterial({ color: new Color(v, v, v), side: DoubleSide }));
+        m.position.set(x, y, z);
+        room.add(m);
+    };
+    add(40, 24, 40, 0, 6, 0, .34);             // walls
+    add(40, .1, 40, 0, -5.9, 0, .20);          // floor
+    add(13, .2, 9, -3, 17.4, 2, 9);            // overhead
+    add(.3, 1.6, 26, -19, 9, 0, 11);           // strips
+    add(.3, .8, 26, 19, 12, 0, 8);
+    add(26, 1.1, .3, 2, 7, -19, 12);
+    add(7, 3, .3, -9, 5, 19, 2.4);
+    return room;
+}
 
 export function createTurntable(host, opts) {
     const canvas = document.createElement('canvas');
@@ -68,11 +101,12 @@ export function createTurntable(host, opts) {
     renderer.toneMappingExposure = 1;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;  // drawn again only when something that throws one has moved
     renderer.setClearColor(0x000000, 0);
 
     const scene = new Scene();
     const pmrem = new PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), .04).texture;
+    scene.environment = pmrem.fromScene(studio(), .03).texture;
     pmrem.dispose();
 
     const camera = new PerspectiveCamera(24, 1, 5, 400);
@@ -92,6 +126,15 @@ export function createTurntable(host, opts) {
         arm: new MeshPhysicalMaterial({ color: 0x26282c, roughness: .32, metalness: .55, clearcoat: .4, clearcoatRoughness: .25 }),
         slot: new MeshStandardMaterial({ color: 0xb9babd, roughness: .6 }),
         led: new MeshStandardMaterial({ color: 0x222222, emissive: 0xe8551d, emissiveIntensity: 0 }),
+        // the body's sides, without the brushing; the light in the gap under it; what's inside
+        side: new MeshPhysicalMaterial({ color: 0xe7e7e3, roughness: .5, metalness: .6, clearcoat: .25, clearcoatRoughness: .3 }),
+        base: new MeshStandardMaterial({ color: 0x17181b, roughness: .62, metalness: .35 }),
+        glow: new MeshStandardMaterial({ color: 0x0a0a0b, emissive: 0xe8551d, emissiveIntensity: .25, roughness: .5 }),
+        turned: new MeshPhysicalMaterial({ color: 0x9da3ab, roughness: .42, metalness: 1, anisotropy: .85 }),
+        rubber: new MeshStandardMaterial({ color: 0x0e0f11, roughness: .85 }),
+        copper: new MeshStandardMaterial({ color: 0xd08a4c, roughness: .34, metalness: 1 }),
+        steel: new MeshStandardMaterial({ color: 0x8d949c, roughness: .42, metalness: 1 }),
+        chip: new MeshStandardMaterial({ color: 0x101215, roughness: .55, metalness: .1 }),
         vinylEdge: new MeshPhysicalMaterial({ color: 0x0b0b0c, roughness: .3, clearcoat: .6, clearcoatRoughness: .2 }),
     };
 
@@ -125,18 +168,22 @@ export function createTurntable(host, opts) {
         return m;
     }
 
+    // the layers, from the feet up; setExplode() moves them apart
+    const layers = { base: new Group(), board: new Group(), body: new Group(), platter: new Group(), mat: new Group(), disc: new Group(), arm: new Group() };
+    deckRoot.add(layers.base, layers.board, layers.body, layers.arm);
+
     // brushed finish: fine streaks along the deck, in the roughness and a touch of relief
     const brushed = (() => {
-        const N = 1024;
+        const N = 512;
         const cv = document.createElement('canvas');
         cv.width = cv.height = N;
         const g = cv.getContext('2d');
         g.fillStyle = 'rgb(128,128,128)';
         g.fillRect(0, 0, N, N);
-        for (let i = 0; i < 16000; i++) {
+        for (let i = 0; i < 4500; i++) {
             const x = Math.random() * N;
             const y = Math.random() * N;
-            const len = 80 + Math.random() * 600;
+            const len = 60 + Math.random() * 320;
             const v = (128 + (Math.random() - .5) * 200) | 0;
             g.strokeStyle = `rgba(${v},${v},${v},${.3 + Math.random() * .5})`;
             g.lineWidth = .5 + Math.random();
@@ -149,22 +196,69 @@ export function createTurntable(host, opts) {
         }
         const t = new CanvasTexture(cv);
         t.wrapS = t.wrapT = RepeatWrapping;
-        t.repeat.set(1 / 26, 1 / 26); // the plinth's UVs are in centimetres: one tile per 26 cm
+        t.repeat.set(1 / 13, 1 / 13); // the plinth's UVs are in centimetres: one tile per 13 cm
         t.anisotropy = 8;
         return t;
     })();
     M.body.roughnessMap = brushed;
     M.body.bumpMap = brushed;
-    M.body.bumpScale = 1.2;
+    M.body.bumpScale = .7;
 
-    const plinth = slab(PLINTH.w, PLINTH.d, PLINTH.h, PLINTH.r, PLINTH.bevel, M.body);
-    deckRoot.add(plinth);
+    // the body: a thick plate with a round well for the platter, milled out all the way through
+    const plinth = (() => {
+        const b = PLINTH.bevel, h = 2.9;
+        const shape = roundedRect(PLINTH.w - b * 2, PLINTH.d - b * 2, PLINTH.r - b);
+        const well = new Path();
+        well.absarc(C.x, -C.z, WELL + b, 0, TAU, false);
+        shape.holes.push(well);
+        const geo = new ExtrudeGeometry(shape, { depth: h - b * 2, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelSegments: 4, curveSegments: 64 });
+        geo.rotateX(-Math.PI / 2);
+        geo.translate(0, -h + b, 0);
+        const m = new Mesh(geo, [M.body, M.side]);
+        m.castShadow = m.receiveShadow = true;
+        return m;
+    })();
+    layers.body.add(plinth);
+    // a polished ring round the well
+    const wellRing = new Mesh(new TorusGeometry(WELL + .16, .1, 8, 128), M.metal);
+    wellRing.rotation.x = Math.PI / 2;
+    wellRing.position.set(C.x, 0, C.z);
+    layers.body.add(wellRing);
 
-    for (const [x, z] of [[-19.5, 14], [19.5, 14], [-19.5, -14], [19.5, -14]]) {
-        const foot = new Mesh(new CylinderGeometry(2.2, 2.4, 1.1, 32), M.black);
-        foot.position.set(x, -PLINTH.h - .5, z);
-        foot.castShadow = true;
-        deckRoot.add(foot);
+    // under it a narrow gap with a light in it, and the base
+    const glowBand = slab(PLINTH.w - 1.1, PLINTH.d - 1.1, .42, PLINTH.r - .5, .02, M.glow);
+    glowBand.position.y = -2.85;
+    glowBand.castShadow = false;
+    layers.base.add(glowBand);
+    const tray = slab(PLINTH.w - .2, PLINTH.d - .2, 1, PLINTH.r - .1, .22, M.base);
+    tray.position.y = -3.2;
+    layers.base.add(tray);
+    const cover = slab(PLINTH.w - 2.1, PLINTH.d - 2.1, .3, PLINTH.r - .9, .1, M.base);
+    cover.position.y = -2.7;
+    layers.base.add(cover);
+    const ribs = new InstancedMesh(new BoxGeometry(1, .34, .5), M.base, 9);
+    {
+        const m = new Matrix4();
+        for (let i = 0; i < 9; i++) {
+            const long = i < 5;
+            m.makeScale(long ? 39 : .5, 1, long ? 1 : 56).setPosition(long ? 0 : -16.5 + (i - 5) * 11, -2.6, long ? -12 + i * 6 : 0);
+            ribs.setMatrixAt(i, m);
+        }
+    }
+    ribs.receiveShadow = true;
+    layers.base.add(ribs);
+    for (const [x, z] of [[-19, 13.2], [19, 13.2], [-19, -13.2], [19, -13.2]]) {
+        const damper = turned(1.1, .5, .12, M.accent, 32);
+        damper.position.set(x, -2.72, z);
+        layers.base.add(damper);
+    }
+    // turned feet: rubber, with a metal ring
+    for (const [x, z] of [[-19, 13.6], [19, 13.6], [-19, -13.6], [19, -13.6]]) {
+        const foot = turned(2.3, .62, .16, M.rubber, 40);
+        foot.position.set(x, -PLINTH.h - 1.06, z);
+        const ring = turned(2.05, .5, .1, M.metal, 40);
+        ring.position.set(x, -PLINTH.h - .46, z);
+        layers.base.add(foot, ring);
     }
 
     // soft shadow on the page under the player
@@ -187,8 +281,27 @@ export function createTurntable(host, opts) {
     const floorShadow = new Mesh(new PlaneGeometry(PLINTH.w * 1.75, PLINTH.d * 1.9),
         new MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: .32, depthWrite: false, color: 0x000000 }));
     floorShadow.rotation.x = -Math.PI / 2;
-    floorShadow.position.set(0, -PLINTH.h - 1.06, 1.2);
-    deckRoot.add(floorShadow);
+    floorShadow.position.set(0, -PLINTH.h - 1.07, 1.2);
+    layers.base.add(floorShadow);
+    // and the light from the gap, spilling onto the floor all round
+    const spillTex = (() => {
+        const cv = document.createElement('canvas');
+        cv.width = 256;
+        cv.height = 210;
+        const g = cv.getContext('2d');
+        g.filter = 'blur(17px)';
+        g.fillStyle = '#fff';
+        g.beginPath();
+        g.roundRect(58, 52, 140, 106, 14);
+        g.fill();
+        g.fill();
+        return new CanvasTexture(cv);
+    })();
+    const spill = new Mesh(new PlaneGeometry(PLINTH.w * 1.75, PLINTH.d * 1.9),
+        new MeshBasicMaterial({ map: spillTex, transparent: true, opacity: 0, depthWrite: false }));
+    spill.rotation.x = -Math.PI / 2;
+    spill.position.set(0, -PLINTH.h - 1.05, 0);
+    layers.base.add(spill);
 
     // ---- platter, mat and record ------------------------------------------------------
 
@@ -196,41 +309,78 @@ export function createTurntable(host, opts) {
     spinner.position.copy(C);
     deckRoot.add(spinner);
 
-    // strobe dots round the platter's rim, like on the classic decks
+    spinner.add(layers.platter, layers.mat, layers.disc);
+
+    // strobe dots round the platter's rim, like on the classic decks: four rows of dimples
     const strobeTex = (() => {
         const cv = document.createElement('canvas');
         cv.width = 2048;
         cv.height = 64;
         const g = cv.getContext('2d');
-        g.fillStyle = '#c4c7cb';
+        g.fillStyle = '#7d828a';
         g.fillRect(0, 0, 2048, 64);
-        for (const [y, n] of [[16, 180], [32, 183], [48, 186]]) {
-            g.fillStyle = 'rgba(40,42,46,.85)';
-            for (let i = 0; i < n; i++) g.fillRect((i / n) * 2048, y - 3, 2048 / n / 2, 6);
+        for (const [y, n, r] of [[9, 90, 4.4], [25, 91, 4.4], [41, 92, 4.4], [56, 93, 4.4]]) {
+            for (let i = 0; i < n; i++) {
+                const x = ((i + .5) / n) * 2048;
+                g.fillStyle = '#e9edf2';
+                g.beginPath(); g.ellipse(x, y, r * 1.05, r, 0, 0, TAU); g.fill();
+                g.fillStyle = 'rgba(20,22,26,.55)';
+                g.beginPath(); g.arc(x, y - 1.2, r * .55, 0, TAU); g.fill();
+            }
         }
         const t = new CanvasTexture(cv);
         t.colorSpace = SRGBColorSpace;
         t.wrapS = RepeatWrapping;
+        t.repeat.set(2, 1);
         t.anisotropy = 8;
         return t;
     })();
-    const platterSide = new MeshStandardMaterial({ map: strobeTex, roughness: .35, metalness: .9 });
-    const platter = new Mesh(new CylinderGeometry(PLATTER.r, PLATTER.r - .25, PLATTER.h, 160, 1), [platterSide, M.metal, M.metal]);
-    platter.position.y = PLATTER.y0 + PLATTER.h / 2;
-    platter.castShadow = platter.receiveShadow = true;
-    spinner.add(platter);
+    const platterSide = new MeshStandardMaterial({ map: strobeTex, roughness: .34, metalness: .9 });
+    // turned from one piece: a rounded lip, the dotted band, a chamfer towards the mat
+    const lathe = (pts, mat, seg = 128) => {
+        const m = new Mesh(new LatheGeometry(pts.map(([x, y]) => new Vector2(x, y)), seg), mat);
+        m.castShadow = m.receiveShadow = true;
+        return m;
+    };
+    const platter = lathe([[0, 0], [14.6, 0], [15.5, .1], [15.78, .22], [15.78, 1.36], [15.9, 1.42], [15.9, 1.6], [15.78, 1.7], [15.36, 1.7], [15.3, 1.62], [0, 1.62]], M.metal);
+    platter.position.y = PLATTER.y0;
+    layers.platter.add(platter);
+    platter.material = M.turned;
+    const strobeBand = new Mesh(new CylinderGeometry(15.8, 15.8, 1.08, 128, 1, true), platterSide);
+    strobeBand.position.y = PLATTER.y0 + .81;
+    layers.platter.add(strobeBand);
+    // seen when it's lifted: the hub and the magnet ring underneath
+    const hub_ = lathe([[0, 0], [2.6, 0], [2.6, -.7], [2.1, -.9], [0, -.9]], M.steel, 48);
+    hub_.position.y = PLATTER.y0;
+    const magnet = lathe([[10.1, 0], [10.1, -.85], [9.3, -.85], [9.3, 0]], M.darkMetal, 96);
+    magnet.position.y = PLATTER.y0;
+    layers.platter.add(hub_, magnet);
 
     const mat = new Mesh(new CylinderGeometry(15.2, 15.2, .2, 128), M.felt);
     mat.position.y = MAT_TOP - .1;
-    mat.receiveShadow = true;
-    spinner.add(mat);
+    mat.receiveShadow = mat.castShadow = true;
+    layers.mat.add(mat);
+    const matPrint = decal(29, 29, (g, w, h, ink) => {
+        const c = w / 2, u = w / 29;
+        g.strokeStyle = g.fillStyle = ink.mat;
+        g.lineWidth = u * .16;
+        for (const r of [13.6, 13.1]) { g.beginPath(); g.arc(c, c, r * u, 0, TAU); g.stroke(); }
+        g.lineWidth = u * .9;
+        for (let i = 0; i < 60; i++) { g.beginPath(); g.arc(c, c, 11.9 * u, (i / 60) * TAU, ((i + .5) / 60) * TAU); g.stroke(); }
+        g.font = `700 ${u * 5.1}px Inter, system-ui, sans-serif`;
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText('stole.cc', c, c + u * 5.6);
+        g.lineWidth = u * .5;
+        for (const r of [2.2, 3.4]) { g.beginPath(); g.arc(c, c - u * 3.4, r * u, 0, TAU); g.stroke(); }
+        g.beginPath(); g.arc(c, c - u * 3.4, .9 * u, 0, TAU); g.fill();
+    }, 34);
+    matPrint.position.y = MAT_TOP + .012;
+    layers.mat.add(matPrint);
 
-    const spindle = new Mesh(new CylinderGeometry(.36, .36, 1.2, 24), M.metal);
-    spindle.position.y = RECORD_TOP + .35;
-    spinner.add(spindle);
-    const spindleCap = new Mesh(new SphereGeometry(.36, 24, 12, 0, TAU, 0, Math.PI / 2), M.metal);
-    spindleCap.position.y = RECORD_TOP + .95;
-    spinner.add(spindleCap);
+    const spindle = lathe([[0, 0], [.36, 0], [.36, 1.15], [.3, 1.3], [.14, 1.4], [0, 1.42]], M.metal, 24);
+    spindle.position.y = MAT_TOP - .2;
+    layers.platter.add(spindle);
 
     // the grooves: roughness rings (glossy gaps between songs, smooth lead-in and run-out)
     // and a circular anisotropy map, which gives vinyl its light streak across the grooves
@@ -298,7 +448,7 @@ export function createTurntable(host, opts) {
 
     const record = new Group();
     record.position.y = MAT_TOP;
-    spinner.add(record);
+    layers.disc.add(record);
     const recordFace = new Mesh(new CircleGeometry(RECORD.r, 256), vinylTop);
     recordFace.rotation.x = -Math.PI / 2;
     recordFace.position.y = RECORD.h;
@@ -310,17 +460,17 @@ export function createTurntable(host, opts) {
     record.add(recordEdge);
     const recordMats = [vinylTop, M.vinylEdge];
 
-    // ---- tone arm: slim and turned, in one satin finish, the cartridge the only colour ----------
+    // ---- tone arm: an S-shaped tube in a gimbal, the weight at its back, a finger lift at its head ------
 
     // a cylinder with rounded edges, so the parts look turned rather than cut
     function turned(r, h, edge, mat, seg = 48) {
         const pts = [new Vector2(0, 0)];
-        for (let i = 0; i <= 6; i++) {
-            const a = (Math.PI / 2) * (i / 6);
+        for (let i = 0; i <= 5; i++) {
+            const a = (Math.PI / 2) * (i / 5);
             pts.push(new Vector2(r - edge + Math.sin(a) * edge, edge - Math.cos(a) * edge));
         }
-        for (let i = 0; i <= 6; i++) {
-            const a = (Math.PI / 2) * (i / 6);
+        for (let i = 0; i <= 5; i++) {
+            const a = (Math.PI / 2) * (i / 5);
             pts.push(new Vector2(r - edge + Math.cos(a) * edge, h - edge + Math.sin(a) * edge));
         }
         pts.push(new Vector2(0, h));
@@ -328,16 +478,44 @@ export function createTurntable(host, opts) {
         m.castShadow = true;
         return m;
     }
+    const part = (geo, mat, x = 0, y = 0, z = 0) => {
+        const m = new Mesh(geo, mat);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        return m;
+    };
 
-    const armBase = new Group();
+    const armBase = layers.arm;
     armBase.position.copy(PIVOT);
-    deckRoot.add(armBase);
-    const plate = turned(2.5, .28, .12, M.trim, 64);
+    // its foot: a stepped dial with a knurled edge
+    const plate = turned(4, .3, .12, M.side, 96);
     plate.receiveShadow = true;
-    armBase.add(plate);
-    const column = turned(.72, ARM.y - .28 + .5, .3, M.arm);
-    column.position.y = .28;
+    const dial = turned(3.1, .62, .1, M.base, 96);
+    dial.position.y = .28;
+    dial.receiveShadow = true;
+    armBase.add(plate, dial);
+    const knurl = new InstancedMesh(new BoxGeometry(.13, .42, .16), M.base, 72);
+    {
+        const m = new Matrix4();
+        for (let i = 0; i < 72; i++) {
+            const a = (i / 72) * TAU;
+            m.makeRotationY(-a).setPosition(Math.cos(a) * 3.11, .56, Math.sin(a) * 3.11);
+            knurl.setMatrixAt(i, m);
+        }
+    }
+    armBase.add(knurl);
+    const column = turned(1.05, ARM.y - .9, .2, M.metal);
+    column.position.y = .85;
     armBase.add(column);
+    // the anti-skating knob and the cue lever beside it
+    const skate = turned(.78, .62, .12, M.metal, 36);
+    skate.position.set(3.3, .3, 3.4);
+    armBase.add(skate, part(new BoxGeometry(.07, .06, .6), M.black, 3.3, .93, 3.65));
+    const cuePost = turned(.3, 1.5, .1, M.metal, 24);
+    cuePost.position.set(4.2, .1, .9);
+    const cue = part(new CylinderGeometry(.09, .11, 3, 12), M.arm, 4.2, 1.72, 2.1);
+    cue.rotation.x = Math.PI / 2 - .22;
+    armBase.add(cuePost, cue, part(new SphereGeometry(.2, 16, 12), M.accent, 4.2, 1.4, 3.55));
 
     const armYaw = new Group();      // swings across the record
     armYaw.position.y = ARM.y;
@@ -345,132 +523,330 @@ export function createTurntable(host, opts) {
     const armPitch = new Group();    // lifts and lowers
     armYaw.add(armPitch);
 
-    // the bearing: a short, rounded axle across the arm
-    const hub = turned(.5, 1.6, .22, M.arm, 32);
-    hub.rotation.z = Math.PI / 2;
-    hub.position.x = .8;
+    // the gimbal: an upright yoke that swings with the arm, a ring in it, and the bearing across
+    const yoke = part(new TorusGeometry(1.42, .17, 12, 48, Math.PI), M.metal, 0, -.1, 0);
+    yoke.rotation.z = Math.PI;
+    armYaw.add(yoke);
+    for (const x of [-1.42, 1.42]) {
+        const cap = turned(.36, .5, .1, M.metal, 24);
+        cap.rotation.z = x < 0 ? Math.PI / 2 : -Math.PI / 2;
+        cap.position.x = x * .92;
+        armYaw.add(cap);
+    }
+    const ring = part(new TorusGeometry(1.02, .15, 12, 48), M.steel);
+    ring.rotation.x = 0;
+    armPitch.add(ring);
+    const hub = turned(.52, 1.5, .14, M.arm, 32);
+    hub.rotation.x = Math.PI / 2;
+    hub.position.z = -.75;
     armPitch.add(hub);
-    // the tube tapers towards the headshell
-    const tubeEnd = ARM.len - 2.5;
-    const tube = new Mesh(new CylinderGeometry(.16, .23, tubeEnd - .4, 24), M.arm);
-    tube.rotation.x = Math.PI / 2;
-    tube.position.z = (tubeEnd + .4) / 2;
+
+    // the tube: straight from the bearing, out, and back in to meet the headshell at its angle
+    const HEAD_TILT = -22 * DEG;
+    const neck = new Vector3(-Math.sin(HEAD_TILT) * 2.5, 0, ARM.len - Math.cos(HEAD_TILT) * 2.5);
+    const tubePath = new CatmullRomCurve3([
+        new Vector3(0, 0, .5), new Vector3(0, 0, 4), new Vector3(0, 0, 8.4), new Vector3(.5, 0, 11.6),
+        new Vector3(1.55, 0, 14.6), new Vector3(1.86, 0, 17.2), new Vector3(neck.x + .42, 0, neck.z - 1.05), neck,
+    ], false, 'centripetal');
+    const tube = new Mesh(new TubeGeometry(tubePath, 72, .21, 14), M.metal);
     tube.castShadow = true;
     armPitch.add(tube);
-    const tubeCap = new Mesh(new SphereGeometry(.16, 16, 12), M.arm);
-    tubeCap.position.z = tubeEnd;
-    armPitch.add(tubeCap);
-    const stub = new Mesh(new CylinderGeometry(.18, .18, 2.8, 16), M.arm);
+    // behind the bearing: the stub, the weight with its ribbed grip and its ring of numbers
+    const stub = part(new CylinderGeometry(.24, .24, 4.2, 16), M.metal, 0, 0, -2.6);
     stub.rotation.x = Math.PI / 2;
-    stub.position.z = -1.6;
     armPitch.add(stub);
-    const weight = turned(1.02, 2.1, .4, M.arm);
+    const weight = lathe([[0, 0], [1.05, 0], [1.2, .12], ...Array.from({ length: 15 }, (_, i) => [i % 2 ? 1.2 : 1.27, .16 + i * .075]), [1.2, 1.28], [1.2, 1.7], [1.08, 1.86], [0, 1.86]], M.arm, 64);
     weight.rotation.x = -Math.PI / 2;
-    weight.position.z = -2.7;
+    weight.position.z = -2.35;
     armPitch.add(weight);
-    const weightRing = new Mesh(new CylinderGeometry(1.03, 1.03, .07, 48), M.trim);
-    weightRing.rotation.x = Math.PI / 2;
-    weightRing.position.z = -2.95;
-    armPitch.add(weightRing);
+    const scaleTex = (() => {
+        const cv = document.createElement('canvas');
+        cv.width = 1024;
+        cv.height = 48;
+        const g = cv.getContext('2d');
+        g.fillStyle = '#0c0d0f';
+        g.fillRect(0, 0, 1024, 48);
+        g.fillStyle = '#e8ebef';
+        g.font = '600 24px Inter, system-ui, sans-serif';
+        g.textAlign = 'center';
+        for (let i = 0; i < 40; i++) g.fillRect(i * 25.6, 0, 3, i % 4 ? 10 : 18);
+        for (let i = 0; i < 10; i++) g.fillText(String((i * .5) % 4), i * 102.4 + 51, 42);
+        const t = new CanvasTexture(cv);
+        t.colorSpace = SRGBColorSpace;
+        return t;
+    })();
+    const scale = part(new CylinderGeometry(1.06, 1.06, .42, 48, 1, true), new MeshStandardMaterial({ map: scaleTex, roughness: .5 }), 0, 0, -2.12);
+    scale.rotation.x = Math.PI / 2;
+    armPitch.add(scale);
 
-    // headshell: a tapered plate, turned in by the offset angle so the stylus sits along the groove
+    // headshell: a collar, a tapered plate with three slots, turned in by the offset angle so the
+    // stylus sits along the groove
     const head = new Group();
     head.position.z = ARM.len;
-    head.rotation.y = -22 * DEG;
+    head.rotation.y = HEAD_TILT;
     armPitch.add(head);
+    const collar = turned(.36, .9, .1, M.metal, 28);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.z = -3.1;
+    head.add(collar);
     const shellShape = new Shape();
-    shellShape.moveTo(-.55, -.75);
-    shellShape.lineTo(.55, -.75);
-    shellShape.quadraticCurveTo(.8, -.75, .78, -.5);
-    shellShape.lineTo(.24, 2.55);
-    shellShape.absarc(0, 2.55, .24, 0, Math.PI, false);
-    shellShape.lineTo(-.78, -.5);
-    shellShape.quadraticCurveTo(-.8, -.75, -.55, -.75);
-    const shellGeo = new ExtrudeGeometry(shellShape, { depth: .12, bevelEnabled: true, bevelThickness: .04, bevelSize: .04, bevelSegments: 3, curveSegments: 12 });
+    shellShape.moveTo(-.72, -1.25);
+    shellShape.lineTo(.72, -1.25);
+    shellShape.quadraticCurveTo(.94, -1.25, .92, -1);
+    shellShape.lineTo(.8, 1.1);
+    shellShape.quadraticCurveTo(.74, 1.75, .3, 2.3);
+    shellShape.lineTo(-.3, 2.3);
+    shellShape.quadraticCurveTo(-.74, 1.75, -.8, 1.1);
+    shellShape.lineTo(-.92, -1);
+    shellShape.quadraticCurveTo(-.94, -1.25, -.72, -1.25);
+    for (const x of [-.42, 0, .42]) {
+        const h = new Path();
+        h.absarc(x, .75, .1, 0, Math.PI, false);
+        h.absarc(x, -.35, .1, Math.PI, TAU, false);
+        shellShape.holes.push(h);
+    }
+    const shellGeo = new ExtrudeGeometry(shellShape, { depth: .14, bevelEnabled: true, bevelThickness: .05, bevelSize: .05, bevelSegments: 3, curveSegments: 10 });
     shellGeo.rotateX(-Math.PI / 2);
     const shell = new Mesh(shellGeo, M.arm);
-    shell.position.y = -.12;
+    shell.position.y = -.1;
     shell.castShadow = true;
     head.add(shell);
-    const cart = slab(1.0, 1.6, 1.0, .22, .08, M.accent);
-    cart.position.set(0, -.2, -.1);
-    head.add(cart);
-    const stylus = new Mesh(new CylinderGeometry(.06, .015, .3, 8), M.metal);
-    stylus.position.set(0, -1.35, .45);
+    // the cartridge: a body, a coloured nose, four pins at its back, the stylus on its cantilever
+    const cart = slab(1.12, 1.5, .72, .16, .07, M.chip);
+    cart.position.set(0, -.18, -.05);
+    const nose = slab(.86, .78, .58, .14, .07, M.accent);
+    nose.position.set(0, -.5, .72);
+    head.add(cart, nose);
+    for (const [x, y] of [[-.26, -.36], [.26, -.36], [-.26, -.68], [.26, -.68]]) {
+        const pin = part(new CylinderGeometry(.045, .045, .34, 8), M.copper, x, y, -.94);
+        pin.rotation.x = Math.PI / 2;
+        head.add(pin);
+    }
+    const stylus = new Mesh(new CylinderGeometry(.045, .012, .4, 8), M.metal);
+    stylus.position.set(0, -1.27, .62);
     head.add(stylus);
     // a thin finger lift, curving up and out from the side of the headshell
     const lift = new Mesh(new TubeGeometry(new CatmullRomCurve3([
-        new Vector3(.55, -.04, .1), new Vector3(1.05, .02, .15), new Vector3(1.4, .32, .2),
-    ]), 16, .055, 8), M.arm);
+        new Vector3(.8, 0, -.2), new Vector3(1.3, .05, -.05), new Vector3(1.7, .4, .05),
+    ]), 16, .06, 8), M.metal);
     lift.castShadow = true;
     head.add(lift);
 
-    // arm rest: a slim post with a small rounded cup the tube settles into
-    const restZ = 15;
-    const restPost = turned(.2, ARM.y - .6, .08, M.arm, 24);
-    restPost.position.set(PIVOT.x, 0, PIVOT.z + restZ);
-    deckRoot.add(restPost);
-    const restCup = turned(.42, .32, .14, M.trim, 32);
-    restCup.position.set(PIVOT.x, ARM.y - .58, PIVOT.z + restZ);
-    deckRoot.add(restCup);
+    // arm rest: a slim post with an open clip the tube settles into
+    const restZ = 7.2;
+    const restPost = turned(.24, ARM.y - .5, .08, M.metal, 24);
+    restPost.position.set(0, .2, restZ);
+    const clip = part(new TorusGeometry(.42, .12, 10, 28, Math.PI * 1.25), M.black, 0, ARM.y + .02, restZ);
+    clip.rotation.z = Math.PI * .875;
+    armBase.add(part(new BoxGeometry(.9, .3, restZ), M.side, 0, .15, restZ / 2), restPost, clip);
 
     // ---- controls on the plinth ------------------------------------------------------
 
-    const startBtn = slab(4.4, 2.8, .6, .5, .15, M.trim);
-    startBtn.position.set(-18.4, .45, 14.4);
-    deckRoot.add(startBtn);
-    const startText = textDecal('START · STOP', 4.2, .9, { size: 34, weight: 600 });
+    const startBtn = slab(4.2, 2.7, .6, .42, .14, M.trim);
+    startBtn.position.set(-18.6, .45, 14.6);
+    layers.body.add(slab(4.7, 3.2, .1, .6, .04, M.base).translateX(-18.6).translateY(.05).translateZ(14.6), startBtn);
+    // the two signs you'd look for, printed large enough to read
+    const startText = decal(4, 2.4, (g, w, h, ink) => {
+        g.fillStyle = ink.strong;
+        const u = h * .19, y = h / 2;
+        g.beginPath();
+        g.moveTo(w * .36 - u, y - u); g.lineTo(w * .36 + u * .8, y); g.lineTo(w * .36 - u, y + u);
+        g.closePath();
+        g.fill();
+        g.fillRect(w * .57, y - u, u * .62, u * 2);
+        g.fillRect(w * .57 + u * 1.15, y - u, u * .62, u * 2);
+    });
     startText.position.set(0, .012, 0); // rides on the key, so it goes down with it
     startBtn.add(startText);
 
-    // two keys where a deck has 33 and 45: the song's number in the playlist, and when it was
-    // last played (from Last.fm). The page fills them in with setInfo().
-    const info = { no: '', last: '' };
-    for (const k of [
-        { x: -14.5, caption: 'NO.', value: () => info.no || '–' },
-        { x: -11.9, caption: 'LAST PLAYED', value: () => info.last || '–' },
-    ]) {
-        const b = slab(2.4, 1.5, .45, .3, .1, M.trim);
-        b.position.set(k.x, .3, 16.3);
-        deckRoot.add(b);
-        const d = decal(2.3, 1.4, (g, w, h, ink) => {
-            g.textAlign = 'center';
-            g.textBaseline = 'middle';
-            g.fillStyle = ink.soft;
-            g.font = `600 ${Math.round(h * .19)}px Inter, system-ui, sans-serif`;
-            if ('letterSpacing' in g) g.letterSpacing = '1px';
-            g.fillText(k.caption, w / 2, h * .27);
-            g.fillStyle = ink.strong;
-            if ('letterSpacing' in g) g.letterSpacing = '0px';
-            let px = Math.round(h * .42);
-            do g.font = `650 ${px}px Inter, system-ui, sans-serif`;
-            while (g.measureText(k.value()).width > w * .88 && (px -= 2) > h * .2);
-            g.fillText(k.value(), w / 2, h * .64);
-        });
-        d.position.set(k.x, .31, 16.3);
-        deckRoot.add(d);
-    }
-    const led = new Mesh(new CylinderGeometry(.22, .22, .12, 16), M.led);
-    led.position.set(-14.5, .06, 15.1);
-    deckRoot.add(led);
+    // the strobe lamp by the platter's rim: a turned tower with a window, lit while it plays
+    const lamp = new Group();
+    lamp.position.set(-19.9, 0, 10.35);
+    const lampBody = turned(1.1, 1.5, .2, M.metal, 40);
+    const lampEye = part(new BoxGeometry(.2, .7, .9), M.led, .98, .85, 0);
+    lamp.add(lampBody, lampEye);
+    lamp.rotation.y = Math.atan2(lamp.position.z - C.z, C.x - lamp.position.x);
+    layers.body.add(lamp);
 
-    // pitch fader on the right: a fine slot and a small rounded knob
-    const slot = slab(.36, 9.4, .04, .18, .01, M.slot);
-    slot.position.set(19.6, .03, 6.4);
-    deckRoot.add(slot);
-    const knob = slab(1.5, .9, .5, .3, .1, M.arm);
-    knob.position.set(19.6, .5, 6.4);
-    deckRoot.add(knob);
-    const brand = textDecal('stole.cc', 8, 1.6, { size: 64, weight: 600, align: 'right' });
-    brand.position.set(17.6, .005, 15.4);
-    deckRoot.add(brand);
+    // a small screen set into the plinth: what's on, how far in, and the sound as bars
+    const SCREEN = { w: 11, d: 3.1, x: 14.2, z: 14.75, px: 704, py: 192 };
+    const screenCanvas = document.createElement('canvas');
+    screenCanvas.width = SCREEN.px;
+    screenCanvas.height = SCREEN.py;
+    const screenTex = new CanvasTexture(screenCanvas);
+    screenTex.colorSpace = SRGBColorSpace;
+    screenTex.anisotropy = 8;
+    const screenFrame = slab(SCREEN.w + .7, SCREEN.d + .7, .3, .5, .08, M.base);
+    screenFrame.position.set(SCREEN.x, .12, SCREEN.z);
+    const screenGlass = new Mesh(new PlaneGeometry(SCREEN.w, SCREEN.d), new MeshPhysicalMaterial({
+        color: 0x020304, emissive: 0xffffff, emissiveMap: screenTex, emissiveIntensity: 1, roughness: .12, clearcoat: 1, clearcoatRoughness: .05, envMapIntensity: .5,
+    }));
+    screenGlass.rotation.x = -Math.PI / 2;
+    screenGlass.position.set(SCREEN.x, .135, SCREEN.z);
+    layers.body.add(screenFrame, screenGlass);
 
-    // text printed onto the plinth, in a colour the theme sets
-    // something printed onto the plinth, repainted in the theme's inks
-    function decal(w, h, paint) {
+    // the fader on the right is the volume: a slot, its scale, and a knob you can drag
+    const FADER = { x: 20.4, z: 5.2, len: 11 };
+    const slot = slab(.42, FADER.len + 1, .04, .2, .01, M.black);
+    slot.position.set(FADER.x, .03, FADER.z);
+    const knob = slab(1.7, 1, .62, .2, .1, M.arm);
+    const knobLine = part(new BoxGeometry(1.5, .02, .09), M.accent, 0, .01, 0);
+    knobLine.castShadow = false;
+    knob.add(knobLine);
+    knob.position.set(FADER.x, .62, FADER.z);
+    const ticks = decal(2.4, FADER.len + .4, (g, w, h, ink) => {
+        for (let i = 0; i <= 20; i++) {
+            const y = h * (.018 + .964 * (i / 20)), long = i % 5 === 0;
+            g.fillStyle = long ? ink.strong : ink.soft;
+            for (const side of [-1, 1]) g.fillRect(w / 2 + side * w * (long ? .37 : .3) - (long ? w * .11 : w * .05), y - 2, long ? w * .22 : w * .1, long ? 5 : 3);
+        }
+    });
+    ticks.position.set(FADER.x, .012, FADER.z);
+    layers.body.add(slot, knob, ticks);
+    const faderHit = new Mesh(new BoxGeometry(2.6, 1.4, FADER.len + 1.6), new MeshBasicMaterial({ visible: false }));
+    faderHit.position.copy(slot.position).setY(.4);
+    layers.body.add(faderHit);
+    let volume = .7;
+    const placeKnob = () => { knob.position.z = FADER.z + FADER.len * (.5 - volume); };
+    placeKnob();
+
+    // the name, on the front of the plinth and small in the corner of the top
+    const brand = textDecal('stole.cc', 7, 1.4, { size: 58, weight: 650, align: 'left' });
+    brand.position.set(-10.6, .005, -15.6);
+    brand.position.x = -18.9;
+    layers.body.add(brand);
+    const badge = textDecal('stole.cc', 9, 1.9, { size: 84, weight: 650, align: 'center' });
+    badge.rotation.x = 0;
+    badge.position.set(0, -1.45, PLINTH.d / 2 + .012);
+    layers.body.add(badge);
+
+    // ---- what's inside: the board, the motor, the power supply. Built when it's first shown -------------
+
+    let insides = false;
+    function buildInsides() {
+        if (insides) return;
+        insides = true;
+        const top = -2.2;   // the board's upper side
+        const N = 1024;
         const cv = document.createElement('canvas');
-        cv.width = Math.round(w * 96);
-        cv.height = Math.round(h * 96);
+        cv.width = N;
+        cv.height = Math.round((N * 31) / 42);
+        const g = cv.getContext('2d');
+        const px = N / 42, at = (x, z) => [(x + 21) * px, (z + 15.5) * px];
+        let seed = 5;
+        const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        g.fillStyle = '#07231f';
+        g.fillRect(0, 0, N, cv.height);
+        // conductors: out from the motor, bending at 45 degrees like any board's
+        g.lineJoin = 'round';
+        const [mx, my] = at(C.x, C.z);
+        for (let i = 0; i < 150; i++) {
+            const a = rnd() * TAU, r0 = (10 + rnd() * 1.5) * px;
+            let x = mx + Math.cos(a) * r0, y = my + Math.sin(a) * r0, d = Math.round(a / (Math.PI / 4));
+            g.strokeStyle = rnd() > .3 ? '#1f6b52' : '#c79a4a';
+            g.lineWidth = rnd() > .8 ? 5 : 2;
+            g.beginPath();
+            g.moveTo(x, y);
+            for (let k = 0; k < 4; k++) {
+                const l = (1 + rnd() * 5) * px;
+                x += Math.cos(d * Math.PI / 4) * l; y += Math.sin(d * Math.PI / 4) * l;
+                g.lineTo(x, y);
+                d += rnd() > .5 ? 1 : -1;
+            }
+            g.stroke();
+            g.fillStyle = '#e2b865';
+            g.beginPath(); g.arc(x, y, 5, 0, TAU); g.fill();
+            g.fillStyle = '#07231f';
+            g.beginPath(); g.arc(x, y, 2, 0, TAU); g.fill();
+        }
+        g.fillStyle = 'rgba(235,245,240,.85)';
+        g.font = '600 20px ui-monospace, Menlo, monospace';
+        g.fillText('STOLE.CC  MAIN  REV 9', ...at(5.6, -13.6));
+        g.strokeStyle = 'rgba(235,245,240,.5)';
+        g.lineWidth = 2;
+        for (const [x, z, w, h] of [[8, -4, 5.2, 5.2], [15, -5, 3.4, 5], [9, 5, 7, 2.6], [-19.5, -13, 6, 5]]) { const [a, b] = at(x, z); g.strokeRect(a, b, w * px, h * px); }
+        const tex = new CanvasTexture(cv);
+        tex.colorSpace = SRGBColorSpace;
+        tex.anisotropy = 8;
+        const face = new MeshStandardMaterial({ map: tex, roughness: .45, metalness: .25 });
+        const edge = new MeshStandardMaterial({ color: 0x0a2a24, roughness: .6 });
+        const board = part(new BoxGeometry(42, .22, 31), [edge, edge, face, edge, edge, edge], 0, top - .11, 0);
+        board.receiveShadow = true;
+        layers.board.add(board);
+
+        const m = new Matrix4();
+        const many = (geo, mat, list) => {
+            const inst = new InstancedMesh(geo, mat, list.length);
+            list.forEach(([x, y, z, sx = 1, sy = 1, sz = 1, ry = 0], i) => {
+                m.makeRotationY(ry).scale(new Vector3(sx, sy, sz)).setPosition(x, y, z);
+                inst.setMatrixAt(i, m);
+            });
+            inst.castShadow = inst.receiveShadow = true;
+            layers.board.add(inst);
+            return inst;
+        };
+        // the motor: twelve wound coils round the bearing, on a steel plate
+        const stator = lathe([[0, 0], [9.1, 0], [9.1, .18], [8.7, .28], [0, .28]], M.steel, 96);
+        stator.position.set(C.x, top, C.z);
+        layers.board.add(stator);
+        const coils = Array.from({ length: 12 }, (_, i) => { const a = (i / 12) * TAU; return [C.x + Math.cos(a) * 6.3, top + .3, C.z + Math.sin(a) * 6.3, 1, 1, 1, -a]; });
+        const wound = [];
+        for (let i = 0; i <= 10; i++) wound.push(new Vector2(1.3 + (i % 2 ? .07 : 0), .08 + i * .1));
+        const coilGeo = new LatheGeometry([new Vector2(.62, .08), ...wound, new Vector2(.62, 1.08)], 28);
+        coilGeo.scale(1.25, 1, .92);
+        many(coilGeo, M.copper, coils);
+        const core = new CylinderGeometry(.62, .62, 1.32, 20);
+        core.scale(1.25, 1, .92);
+        core.translate(0, .66, 0);
+        many(core, M.steel, coils);
+        const bearing = lathe([[0, 0], [2.3, 0], [2.3, .5], [1.4, .7], [1.2, 1.9], [.5, 2], [0, 2]], M.metal, 48);
+        bearing.position.set(C.x, top + .28, C.z);
+        layers.board.add(bearing);
+        // chips and their legs
+        const chips = [[10.6, -1.4, 4.4, 4.4], [16.7, -2.5, 2.6, 4.2], [12.5, 6.3, 6, 1.8], [17.6, 3.6, 2.2, 2.2], [-17.2, 11, 2.6, 1.6], [6.6, -11.6, 2.2, 1.6], [18.4, 9.4, 2, 3]];
+        many(new RoundedBoxGeometry(1, .5, 1, 2, .06).translate(0, .25, 0), M.chip, chips.map(([x, z, w, d]) => [x, top + .06, z, w, 1, d]));
+        const legs = [];
+        for (const [x, z, w, d] of chips) {
+            for (let k = -d / 2 + .3; k < d / 2 - .1; k += .42) for (const s_ of [-1, 1]) legs.push([x + s_ * (w / 2 + .14), top + .07, z + k]);
+            for (let k = -w / 2 + .3; k < w / 2 - .1; k += .42) for (const s_ of [-1, 1]) legs.push([x + k, top + .07, z + s_ * (d / 2 + .14), .6, 1, 1.6]);
+        }
+        many(new BoxGeometry(.3, .1, .18), M.metal, legs);
+        // the power supply: a ring transformer, capacitors, a heat sink
+        const toroid = part(new TorusGeometry(2, .95, 18, 48), M.copper, -16.6, top + .95, -10.6);
+        toroid.rotation.x = Math.PI / 2;
+        layers.board.add(toroid);
+        const caps = [[-11.6, -13.4, 1], [-9.4, -13.6, 1], [-7.2, -13.7, .8], [8.8, -8.4, .7], [10.4, -8.4, .7], [12, -8.4, .7], [19.4, -8, .8], [19.4, -10.2, .8], [-19.6, 5.6, .6], [-19.6, 7.4, .6]];
+        many(new CylinderGeometry(.9, .9, 2, 24).translate(0, 1, 0), M.chip, caps.map(([x, z, k]) => [x, top, z, k, k * .95, k]));
+        many(new CylinderGeometry(.84, .84, .06, 24).translate(0, 2.01, 0), M.steel, caps.map(([x, z, k]) => [x, top, z, k, k * .95, k]));
+        many(new BoxGeometry(.2, 1.7, 4.6).translate(0, .85, 0), M.darkMetal, Array.from({ length: 9 }, (_, i) => [13 + i * .62, top, -12.4]));
+        // small parts, scattered like they are on any board
+        const bits = [];
+        for (let i = 0; i < 150; i++) {
+            const x = -20 + rnd() * 40, z = -14.5 + rnd() * 29;
+            if (Math.hypot(x - C.x, z - C.z) < 10 || chips.some(([a, b, w, d]) => Math.abs(x - a) < w / 2 + .7 && Math.abs(z - b) < d / 2 + .6)) continue;
+            bits.push([x, top, z, .7 + rnd(), 1, .7 + rnd() * .6, rnd() > .5 ? Math.PI / 2 : 0]);
+        }
+        many(new BoxGeometry(.34, .22, .2).translate(0, .11, 0), M.steel, bits);
+        // a flat cable up to the screen
+        for (const [k, mat] of [[0, M.accent], [1, M.steel]]) {
+            const wires = new InstancedMesh(new BoxGeometry(.2, .07, 5.4), mat, 6);
+            for (let i = 0; i < 6; i++) wires.setMatrixAt(i, m.makeRotationX(-.16).setPosition(SCREEN.x - 2.2 + (i * 2 + k) * .22, top + .55, 11.6));
+            wires.castShadow = true;
+            layers.board.add(wires);
+        }
+        // the axis everything sits on, as on a drawing
+        const pts = [];
+        for (let y = -20; y < 24; y += 1) pts.push(new Vector3(C.x, y, C.z), new Vector3(C.x, y + .55, C.z));
+        axis = new LineSegments(new BufferGeometry().setFromPoints(pts), new LineBasicMaterial({ color: M.accent.color, transparent: true, opacity: 0 }));
+        deckRoot.add(axis);
+    }
+    let axis = null;
+
+    // something printed onto the plinth, repainted in the theme's inks
+    function decal(w, h, paint, dpc = 96) {
+        const cv = document.createElement('canvas');
+        cv.width = Math.round(w * dpc);
+        cv.height = Math.round(h * dpc);
         const tex = new CanvasTexture(cv);
         tex.colorSpace = SRGBColorSpace;
         tex.anisotropy = 8;
@@ -642,35 +1018,61 @@ export function createTurntable(host, opts) {
 
     // ---- camera: the whole deck in view, also when it's turned as far as it goes -----------
 
+    // At rest it looks down from the front; as the deck comes apart it goes lower and round, so the
+    // layers stand clear of each other. The canvas may be taller than its host (the page makes room
+    // under it for the layers): at rest the deck stays framed in the host's part of it.
+
     const target = new Vector3(0, -1.6, 1.2);
-    const view = new Vector3(Math.sin(.16) * Math.cos(.98), Math.sin(.98), Math.cos(.16) * Math.cos(.98)).normalize();
+    const targetApart = new Vector3(-1.2, -.6, 0);
+    const EL = { rest: .98, apart: .5 };
+    const viewFrom = (az, el) => new Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
     const corners = [];
     for (const x of [-PLINTH.w / 2, PLINTH.w / 2]) for (const y of [-PLINTH.h - 1, ARM.y + 1]) for (const z of [-PLINTH.d / 2, PLINTH.d / 2]) corners.push(new Vector3(x, y, z));
     const poses = [];
     for (const yawP of [-TURN.yaw, 0, TURN.yaw]) for (const tiltP of [TURN.tiltDown, 0, TURN.tiltUp]) poses.push(new Euler(tiltP, yawP, 0));
     const framingPoints = poses.flatMap((e) => corners.map((c) => c.clone().applyEuler(e)));
+    // the layers at their furthest apart, seen from any side it turns to
+    const apartPoints = [];
+    for (const az of [-.6, -.3, 0, .3, .6]) {
+        const e = new Euler(0, az, 0);
+        for (const [y, w, d] of [[-PLINTH.h - 1 + APART.base, PLINTH.w / 2, PLINTH.d / 2], [ARM.y + 1 + APART.arm, 20, 13]]) {
+            for (const x of [-w, w]) for (const z of [-d, d]) apartPoints.push(new Vector3(x, y, z).applyEuler(e));
+        }
+        for (const a of [0, 1.57, 3.14, 4.71]) apartPoints.push(new Vector3(C.x + Math.cos(a) * 15, RECORD_TOP + APART.disc, C.z + Math.sin(a) * 15).applyEuler(e));
+    }
+    const cam = { rest: 100, apart: 140, w: 1, h: 1, extra: 0 };
+    function fit(points, tgt, el, limitX, limitY) {
+        const from = viewFrom(.16, el), p = new Vector3();
+        let lo = 40, hi = 600;
+        for (let i = 0; i < 22; i++) {
+            const dist = (lo + hi) / 2;
+            camera.position.copy(tgt).addScaledVector(from, dist);
+            camera.lookAt(tgt);
+            camera.updateMatrixWorld();
+            const fits = points.every((c) => { p.copy(c).project(camera); return Math.abs(p.x) < limitX && Math.abs(p.y) < limitY; });
+            if (fits) hi = dist; else lo = dist;
+        }
+        return hi;
+    }
     function frame() {
         const w = host.clientWidth || 1;
         const h = host.clientHeight || 1;
-        renderer.setSize(w, h, false);
+        const full = Math.max(h, canvas.clientHeight || h);
+        renderer.setSize(w, full, false);
+        cam.w = w; cam.h = h; cam.extra = full - h;
+        camera.clearViewOffset();
         camera.aspect = w / h;
-        let lo = 40, hi = 500;
-        for (let i = 0; i < 24; i++) {
-            const dist = (lo + hi) / 2;
-            camera.position.copy(target).addScaledVector(view, dist);
-            camera.lookAt(target);
-            camera.updateProjectionMatrix();
-            camera.updateMatrixWorld();
-            const fits = framingPoints.every((c) => {
-                const p = c.clone().project(camera);
-                return Math.abs(p.x) < .98 && Math.abs(p.y) < .97;
-            });
-            if (fits) hi = dist; else lo = dist;
-        }
-        camera.position.copy(target).addScaledVector(view, hi);
-        camera.lookAt(target);
         camera.updateProjectionMatrix();
+        cam.rest = fit(framingPoints, target, EL.rest, .98, .97);
+        cam.apart = fit(apartPoints, targetApart, EL.apart, .97, (full / h) * .95);
         wake();
+    }
+    const tgt = new Vector3();
+    function aim(e, orbit) {
+        tgt.lerpVectors(target, targetApart, e);
+        camera.position.copy(tgt).addScaledVector(viewFrom(.16 + orbit, lerp(EL.rest, EL.apart, e)), lerp(cam.rest, cam.apart, e));
+        camera.lookAt(tgt);
+        camera.setViewOffset(cam.w, cam.h, 0, (-cam.extra / 2) * e, cam.w, cam.h + cam.extra);
     }
 
     // ---- keyframes ---------------------------------------------------------------------
@@ -714,6 +1116,8 @@ export function createTurntable(host, opts) {
     let drag = null;
     let homeTimer = 0;
     let scrollTurn = false; // on phones the page turns the deck as it scrolls, so it stays put after a swipe
+    let apart = { k: 0, to: 0, orbit: 0, orbitTo: 0 }; // how far the layers are apart, and round which side it's seen
+    let shadowOf = '';
     let visible = true;
     let rafId = 0;
     let needsFrame = false;
@@ -802,6 +1206,8 @@ export function createTurntable(host, opts) {
         if (ready) showPrinted();
         else { paintDisc(discCanvas.getContext('2d'), t, null); discTex.needsUpdate = true; }
         shownTrack = t;
+        roll = 0;
+        paintScreen();
         // the arm heads back while the record settles: by then it's almost down
         let armSent = false;
         await tween(340, EASE.outQuint, (k, raw) => {
@@ -826,8 +1232,11 @@ export function createTurntable(host, opts) {
 
     // ---- frame loop ----------------------------------------------------------------------------
 
+    const pace = pacer(.5);
     function tick(now) {
         rafId = 0;
+        // (takes the size along with it, and what follows draws it anew)
+        if (visible && compiled && pace.frame(now - last)) renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2) * pace.q);
         const dt = Math.min(.064, Math.max(0, (now - last) / 1000));
         last = now;
         let busy = stepTweens(now);
@@ -850,11 +1259,32 @@ export function createTurntable(host, opts) {
         busy ||= turn.yaw !== turn.yawT || turn.tilt !== turn.tiltT;
         deckRoot.rotation.set(turn.tilt, turn.yaw, 0);
 
+        apart.k = smooth(apart.k, apart.to, dt, .09);
+        apart.orbit = smooth(apart.orbit, apart.orbitTo, dt, .09);
+        if (Math.abs(apart.k - apart.to) < 4e-4) apart.k = apart.to;
+        if (Math.abs(apart.orbit - apart.orbitTo) < 4e-4) apart.orbit = apart.orbitTo;
+        busy ||= apart.k !== apart.to || apart.orbit !== apart.orbitTo;
+        takeApart(apart.k);
+        aim(apart.k, apart.orbit);
+
         const ledOn = playing ? 2.2 : 0;
         M.led.emissiveIntensity = smooth(M.led.emissiveIntensity, ledOn, dt, .15);
         busy ||= Math.abs(M.led.emissiveIntensity - ledOn) > .01;
+        // the light under the body: faint at rest, up while it plays, higher with the bass
+        if (playing) sound.update({ audio: opts.audio, now: now / 1000, dt, reduce: !motion() });
+        glowNow = smooth(glowNow, playing ? .55 + sound.bass * .9 : .16, dt, playing ? .05 : .3);
+        M.glow.emissiveIntensity = glowNow * glowMax;
+        spill.material.opacity = Math.max(0, glowNow - .12) * spillMax;
+        busy ||= !playing && Math.abs(glowNow - .16) > .01;
+        if (playing && now - screenAt > 80 && visible) { screenAt = now; paintScreen(now, dt); }
 
-        if (visible) renderer.render(scene, camera);
+        if (visible && compiled) {
+            // the record is round: turning it doesn't move its shadow
+            const casts = [yaw, pitch, turn.yaw, turn.tilt, apart.k, record.position.x, record.position.y, startBtn.position.y, knob.position.z].map((v) => Math.round(v * 400)).join();
+            if (casts !== shadowOf) { shadowOf = casts; renderer.shadowMap.needsUpdate = true; }
+            renderer.render(scene, camera);
+            if (apart.k > .001 || partsShown) showParts();
+        }
         if (busy || needsFrame) { needsFrame = false; rafId = requestAnimationFrame(tick); }
     }
     function wake() {
@@ -864,6 +1294,110 @@ export function createTurntable(host, opts) {
         rafId = requestAnimationFrame(tick);
     }
 
+    // ---- coming apart: every layer on its own stretch of the way ------------------------------------
+
+    function takeApart(k) {
+        if (k > 0 && !insides) buildInsides();
+        const go = (name) => {
+            const [a, b] = APART_WHEN[name], x = clamp((k - a) / (b - a), 0, 1);
+            return APART[name] * EASE.inOut(x);
+        };
+        layers.base.position.y = go('base');
+        layers.board.position.y = go('board');
+        layers.board.visible = k > 0;
+        layers.platter.position.y = go('platter');
+        layers.mat.position.y = go('mat');
+        layers.disc.position.y = go('disc');
+        // on its rest the arm rises a little; over the record it goes up with it, still in the groove
+        const over = clamp((yaw / yawFor(RECORD.r)) * 2 - 1, 0, 1);
+        const a = lerp(go('arm'), go('disc'), over);
+        layers.arm.position.set(PIVOT.x + a * .5, a, PIVOT.z);
+        if (axis) { axis.material.opacity = .5 * clamp(k * 2, 0, 1); axis.visible = k > 0; }
+    }
+
+    // where the parts are on the canvas, for the page's labels: the left edge of each as it's seen
+    let partsShown = false;
+    const right = new Vector3(), at = new Vector3();
+    const toCanvas = (v) => {
+        v.project(camera);
+        return { x: (v.x * .5 + .5) * cam.w, y: (-v.y * .5 + .5) * (cam.h + cam.extra) };
+    };
+    function showParts() {
+        partsShown = apart.k > .001;
+        if (!opts.onParts) return;
+        right.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+        const disc = (layer, y, r) => toCanvas(layer.localToWorld(at.set(0, y, 0)).addScaledVector(right, -r));
+        const slab_ = (layer, y, w, d) => {
+            let best = null;
+            for (const x of [-w, w]) for (const z of [-d, d]) { const p = toCanvas(layer.localToWorld(at.set(x, y, z))); if (!best || p.x < best.x) best = p; }
+            return best;
+        };
+        opts.onParts(apart.k, {
+            record: disc(layers.disc, RECORD_TOP, RECORD.r - .4),
+            mat: disc(layers.mat, MAT_TOP, 14.8),
+            platter: disc(layers.platter, PLATTER.y0 + .8, PLATTER.r - .2),
+            body: slab_(layers.body, -1.4, PLINTH.w / 2 - .6, PLINTH.d / 2 - .6),
+            board: slab_(layers.board, -2.3, 20.8, 15.3),
+            base: slab_(layers.base, -3.7, PLINTH.w / 2 - .6, PLINTH.d / 2 - .6),
+            arm: toCanvas(armPitch.localToWorld(at.set(0, 0, -4.2))),
+        });
+    }
+
+    // ---- the screen ------------------------------------------------------------------------------
+
+    const sound = reader();
+    const bars = new Float32Array(14);
+    let glowNow = .16, glowMax = 1, spillMax = .5, screenAt = 0, roll = 0;
+    let screenInk = '#e8551d';
+    const clockOf = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+    function paintScreen(now = 0, dt = 0) {
+        const g = screenCanvas.getContext('2d'), W = SCREEN.px, H = SCREEN.py, t = shownTrack || pendingTrack;
+        g.fillStyle = '#030405';
+        g.fillRect(0, 0, W, H);
+        const pad = 26, barW = 168, room = W - pad * 2 - barW - 24;
+        g.textBaseline = 'alphabetic';
+        g.textAlign = 'left';
+        g.save();
+        g.beginPath();
+        g.rect(pad, 0, room, H);
+        g.clip();
+        g.fillStyle = '#f2f5f8';
+        g.font = '650 62px Inter, system-ui, sans-serif';
+        const title = t?.title || 'stole.cc', tw = g.measureText(title).width;
+        if (tw <= room) { g.fillText(title, pad, 82); roll = 0; }
+        else {  // too long: it runs through, with a rest at the start
+            const lap = tw + 90;
+            if (playing && motion()) roll = (roll + dt * 1000 * .05) % (lap + 160); else roll = 0;
+            const x = pad - Math.max(0, roll - 160);
+            g.fillText(title, x, 82);
+            g.fillText(title, x + lap, 82);
+        }
+        g.fillStyle = 'rgba(242,245,248,.66)';
+        g.font = '500 34px Inter, system-ui, sans-serif';
+        const sub = playing ? t?.artist || '' : [info.no && `No. ${info.no}`, info.last && `played ${info.last}`].filter(Boolean).join('  ·  ') || t?.artist || '';
+        g.fillText(sub, pad, 130);
+        g.restore();
+        // the time, and the sound as bars
+        const p = progressNow();
+        g.textAlign = 'right';
+        g.fillStyle = screenInk;
+        g.font = '600 38px Inter, system-ui, sans-serif';
+        if ('fontVariantNumeric' in g) g.fontVariantNumeric = 'tabular-nums';
+        g.fillText(clockOf(p * prog.dur), W - pad, 130);
+        if (playing) sound.bands(bars, 24, 8); else bars.fill(.04);
+        const bw = barW / bars.length;
+        for (let i = 0; i < bars.length; i++) {
+            const h = Math.max(4, bars[i] * 62);
+            g.fillRect(W - pad - barW + i * bw, 84 - h, bw - 5, h);
+        }
+        g.fillStyle = 'rgba(242,245,248,.2)';
+        g.fillRect(pad, H - 30, W - pad * 2, 5);
+        g.fillStyle = screenInk;
+        g.fillRect(pad, H - 30, (W - pad * 2) * p, 5);
+        screenTex.needsUpdate = true;
+    }
+    const info = { no: '', last: '' };
+
     // ---- pointer: drag to turn the deck, tap the record or the key to play or pause ------------
 
     const ray = new Raycaster();
@@ -872,11 +1406,28 @@ export function createTurntable(host, opts) {
         const r = canvas.getBoundingClientRect();
         ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
         ray.setFromCamera(ndc, camera);
-        const hit = ray.intersectObjects([recordFace, startBtn, plinth, platter], false)[0];
+        const hit = ray.intersectObjects([recordFace, startBtn, faderHit, plinth, platter], false)[0];
         if (!hit) return null;
+        if (hit.object === faderHit) return 'fader';
         if (hit.object === startBtn) return 'key';
         if (hit.object === recordFace || hit.object === platter) return 'record';
         return 'deck';
+    }
+
+    // the fader's knob, wherever the pointer is over the deck's top
+    const top = new Plane(), up = new Vector3();
+    function slide(e) {
+        hitAt(e);
+        layers.body.updateWorldMatrix(true, false);
+        layers.body.localToWorld(at.set(FADER.x, .6, FADER.z));
+        up.set(0, 1, 0).transformDirection(layers.body.matrixWorld);
+        top.setFromNormalAndCoplanarPoint(up, at);
+        if (!ray.ray.intersectPlane(top, at)) return;
+        layers.body.worldToLocal(at);
+        volume = clamp(.5 - (at.z - FADER.z) / FADER.len, 0, 1);
+        placeKnob();
+        opts.onVolume?.(volume);
+        wake();
     }
 
     function pressKey() {
@@ -900,21 +1451,24 @@ export function createTurntable(host, opts) {
 
     canvas.addEventListener('pointerdown', (e) => {
         if (e.pointerType === 'mouse' && e.button !== 0) return;
-        const what = hitAt(e) || 'none'; // the empty space round the deck turns it too
+        let what = hitAt(e) || 'none'; // the empty space round the deck turns it too
+        if (what === 'fader' && e.pointerType === 'touch') what = 'deck'; // a finger there scrolls the page
         clearTimeout(homeTimer);
         drag = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: turn.yawT, tilt: turn.tiltT, moved: 0, what };
         canvas.setPointerCapture(e.pointerId);
         canvas.style.cursor = 'grabbing';
+        if (what === 'fader') slide(e);
     });
     canvas.addEventListener('pointermove', (e) => {
         if (!drag) {
             if (e.pointerType === 'mouse') {
                 const what = hitAt(e);
-                canvas.style.cursor = what === 'key' || what === 'record' ? 'pointer' : what ? 'grab' : '';
+                canvas.style.cursor = what === 'key' || what === 'record' ? 'pointer' : what === 'fader' ? 'ns-resize' : what ? 'grab' : '';
             }
             return;
         }
         if (e.pointerId !== drag.id) return;
+        if (drag.what === 'fader') { slide(e); return; }
         const dx = e.clientX - drag.x;
         const dy = e.clientY - drag.y;
         drag.moved = Math.max(drag.moved, Math.hypot(dx, dy));
@@ -940,44 +1494,63 @@ export function createTurntable(host, opts) {
 
     new ResizeObserver(frame).observe(host);
     new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; if (visible) wake(); }).observe(host);
-    document.fonts?.ready.then(() => { paintDecals(); wake(); });
+    document.fonts?.ready.then(() => { paintDecals(); paintScreen(); wake(); });
 
     // ---- theme: colours glide to the new ones --------------------------------------------------
 
-    const decalInk = { soft: '#8f939a', strong: '#5c5f66' };
+    const decalInk = { soft: '#8f939a', strong: '#5c5f66', mat: '#6a6d74' };
     function paintDecals() { decals.forEach((d) => d.userData.paint(decalInk)); }
     let themeJob = 0;
     function setTheme(c, animate = true) {
         if (!c) return;
         const job = ++themeJob;
         const slotColor = c.trim ? new Color(c.trim).offsetHSL(0, 0, c.dark ? -.06 : -.12).getStyle() : null;
-        const pairs = [[M.body, c.body], [M.felt, c.mat], [M.trim, c.trim], [M.accent, c.accent], [M.arm, c.arm], [M.slot, slotColor]]
+        const pairs = [[M.body, c.body], [M.side, c.body], [M.base, new Color(c.body || '#888').multiplyScalar(c.dark ? .42 : .34).getStyle()], [M.felt, c.mat], [M.trim, c.trim], [M.accent, c.accent], [M.arm, c.arm], [M.slot, slotColor]]
             .filter(([, v]) => v)
             .map(([m, v]) => [m, m.color.clone(), new Color(v)]);
         const metal = [M.body.metalness, Number.isFinite(c.metal) ? c.metal : M.body.metalness];
         const rough = [M.body.roughness, Number.isFinite(c.rough) ? c.rough : M.body.roughness];
-        const env = [scene.environmentIntensity, c.dark ? .55 : .95];
+        const env = [scene.environmentIntensity, c.dark ? .8 : 1];
         const keyI = [key.intensity, c.dark ? 1.6 : 2.1];
         const shadow = [floorShadow.material.opacity, c.dark ? .6 : .3];
-        if (c.accent) M.led.emissive.set(c.accent);
+        if (c.accent) { M.led.emissive.set(c.accent); M.glow.emissive.set(c.accent); screenInk = c.dark ? c.accent : new Color(c.accent).offsetHSL(0, 0, .16).getStyle(); }
+        glowMax = c.dark ? 2.4 : 1.1;
+        spillMax = c.dark ? .55 : .3;
+        if (c.accent) spill.material.color.set(c.accent);
         if (c.ink) decalInk.soft = c.ink;
         if (c.inkStrong) decalInk.strong = c.inkStrong;
+        if (c.mat) { const m = new Color(c.mat), hsl = m.getHSL({}); decalInk.mat = m.offsetHSL(0, 0, hsl.l > .5 ? -.22 : .24).getStyle(); }
         paintDecals();
+        paintScreen();
         tween(animate ? 300 : 1, EASE.inOut, (k) => {
             if (job !== themeJob) return;
             pairs.forEach(([m, from, to]) => m.color.lerpColors(from, to, k));
             M.felt.sheenColor.copy(M.felt.color).offsetHSL(0, 0, .15);
             M.body.metalness = lerp(metal[0], metal[1], k);
             M.body.roughness = lerp(rough[0], rough[1], k);
+            M.side.metalness = M.body.metalness * .9;
+            M.side.roughness = Math.min(.6, M.body.roughness * .8);
+            if (axis) axis.material.color.copy(M.accent.color);
             scene.environmentIntensity = lerp(env[0], env[1], k);
             key.intensity = lerp(keyI[0], keyI[1], k);
             floorShadow.material.opacity = lerp(shadow[0], shadow[1], k);
         });
     }
 
+    const at0 = opts.volume;
+    if (Number.isFinite(at0)) { volume = clamp(at0, 0, 1); placeKnob(); }
     setTheme(opts.colors, false);
     paintDisc(discCanvas.getContext('2d'), null, null);
     discTex.needsUpdate = true;
+    // the shaders are compiled off to the side where the browser can: nothing is drawn until they're
+    // ready, so the page isn't held up. The insides follow in a quiet moment
+    let compiled = false;
+    const compiledOnce = renderer.compileAsync(scene, camera).catch(() => {}).then(() => {
+        compiled = true;
+        wake();
+        const quiet = window.requestIdleCallback || ((fn) => setTimeout(fn, 400));
+        quiet(() => { if (!insides) { buildInsides(); layers.board.visible = false; renderer.compileAsync(scene, camera).catch(() => {}); } });
+    });
     frame();
 
     // the deck turns in once, the first time it's shown
@@ -993,7 +1566,7 @@ export function createTurntable(host, opts) {
         setTrack(t, animate) {
             if (swapping) { pendingTrack = t; return; }
             if (!animate || !motion() || !shownTrack) {
-                printDisc(t).then((ok) => { if (ok) { showPrinted(); shownTrack = t; wake(); } });
+                printDisc(t).then((ok) => { if (ok) { showPrinted(); shownTrack = t; paintScreen(); wake(); } });
                 return;
             }
             changeRecord(t);
@@ -1005,6 +1578,7 @@ export function createTurntable(host, opts) {
             playing = p;
             setMotor(p);
             placeArm();
+            paintScreen();
             wake();
         },
         setProgress(p, durationSec) {
@@ -1016,11 +1590,27 @@ export function createTurntable(host, opts) {
         setInfo({ no, last } = {}) {
             if (no !== undefined) info.no = String(no);
             if (last !== undefined) info.last = String(last);
-            paintDecals();
+            paintScreen();
             wake();
         },
         setTheme,
-        ready: firstShown, // the first record is on the platter, cover and all
+        // the layers apart (0 to 1), seen from a little further round (radians)
+        setExplode(k, orbit = 0) {
+            k = motion() ? clamp(k, 0, 1) : 0;
+            if (k === apart.to && orbit === apart.orbitTo) return;
+            apart.to = k;
+            apart.orbitTo = motion() ? orbit : 0;
+            wake();
+        },
+        setVolume(v) {
+            if (!Number.isFinite(v) || drag?.what === 'fader') return;
+            volume = clamp(v, 0, 1);
+            placeKnob();
+            wake();
+        },
+        refit: frame,
+        get stats() { return { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }; },
+        ready: Promise.all([firstShown, compiledOnce]), // the first record is on the platter, cover and all
         // turn the deck from outside (yaw, tilt in radians); null hands it back to the pointer
         setTurn(yaw, tilt) {
             if (yaw === null) {
@@ -1040,390 +1630,229 @@ export function createTurntable(host, opts) {
     };
 }
 
-// ---- the logo: a small rounded glass box ----------------------------------------------------
-// stole.cc on its front; on hover it rolls up a quarter turn to show its underside, which
-// carries the song that's on. Real rounded geometry, lit like the deck, rendered only while
-// it moves.
+// ---- the wordmark: stole.cc as solid letters ------------------------------------------------------
+// Lies exactly over the words in the page (the outlines come from the same fonts, the places from
+// the page's own layout), then the letters push out of the page into depth. Each stands on its own
+// axis: they turn to where the pointer is, tip over backwards one after another as the page scrolls
+// away, and thicken with a kick. Drawn only while something moves and it's on screen. The words
+// themselves stay in the page underneath, for reading and for searching.
 
-const MARK_BODY = typeof Path2D === 'function' ? new Path2D('M7 3h8.5v13.5H29V25a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4Z') : null;
-
-export function createLogoBox(host, opts = {}) {
+export function createWordmark(h1, opts) {
+    const PAD = 70;                 // room round the words for what sticks out
     const canvas = document.createElement('canvas');
-    canvas.className = 'logo-canvas';
-    host.appendChild(canvas);
+    canvas.className = 'wm-canvas';
+    canvas.setAttribute('aria-hidden', 'true');
+    h1.parentElement.insertBefore(canvas, h1);
     let renderer;
     try {
-        renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
+        renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
     } catch (err) {
         canvas.remove();
         throw err;
     }
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2.5));
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
     renderer.outputColorSpace = SRGBColorSpace;
     renderer.toneMapping = NeutralToneMapping;
     renderer.setClearColor(0x000000, 0);
-
     const scene = new Scene();
     const pmrem = new PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), .04).texture;
+    scene.environment = pmrem.fromScene(studio(), .03).texture;
     pmrem.dispose();
-    const keyLight = new DirectionalLight(0xffffff, 1.4);
-    keyLight.position.set(-2, 6, 5);
-    scene.add(keyLight);
+    const key = new DirectionalLight(0xffffff, 1.6);
+    key.position.set(-.5, .9, 1);
+    const side = new DirectionalLight(0xffffff, 1.1);
+    side.position.set(1, .1, .25);
+    scene.add(key, side);
+    const camera = new PerspectiveCamera(20, 1, 10, 6000);
+    const word = new Group();
+    scene.add(word);
 
-    // box proportions follow the CSS box (--w × --h); depth equals height, so the underside is as tall as the front
-    const BW = 3.75, BH = 1, BD = 1;
-    const box = new Group();
-    scene.add(box);
-    const glass = new MeshPhysicalMaterial({
-        color: 0xffffff, transparent: true, opacity: .62, roughness: .14, metalness: 0,
-        clearcoat: 1, clearcoatRoughness: .08, iridescence: .35, iridescenceIOR: 1.3,
-        specularIntensity: 1, envMapIntensity: 1.2,
-    });
-    const shell = new Mesh(new RoundedBoxGeometry(BW, BH, BD, 6, .26), glass);
-    box.add(shell);
-    // ---- the liquid inside: an inner rounded volume, cut off by a shader at its surface. The
-    // surface is a plane through the box's centre (offset by the fill level); its tilt is kept
-    // level by a damped spring, so when the box turns the liquid first turns with it, then
-    // runs back, overshoots a little and settles.
-    const liquidU = {
-        uNormal: { value: new Vector3(0, 1, 0) },  // the surface's normal, in world space
-        uLevel: { value: -.14 },                   // how far below the centre the surface sits
-        uSurface: { value: new Color(0xe2a48a) },  // the top of the liquid, and its meniscus
-    };
-    const liquidMat = new MeshStandardMaterial({ color: 0xc98262, roughness: .3, metalness: 0, side: DoubleSide });
-    liquidMat.onBeforeCompile = (shader) => {
-        Object.assign(shader.uniforms, liquidU);
-        shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vLiquidPos;')
-            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLiquidPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-        shader.fragmentShader = shader.fragmentShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vLiquidPos;\nuniform vec3 uNormal;\nuniform float uLevel;\nuniform vec3 uSurface;')
-            .replace('void main() {', 'void main() {\n\tfloat liquidH = dot(vLiquidPos, uNormal) - uLevel;\n\tif (liquidH > 0.0) discard;')
-            // seen from inside, through the cut, the back faces stand in for the flat surface;
-            // the walls get a light line where they meet it
-            .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n\tif (!gl_FrontFacing) gl_FragColor.rgb = uSurface;\n\telse gl_FragColor.rgb = mix(gl_FragColor.rgb, uSurface, smoothstep(-0.045, 0.0, liquidH) * 0.8);');
-    };
-    const liquid = new Mesh(new RoundedBoxGeometry(BW - .1, BH - .1, BD - .1, 6, .21), liquidMat);
-    box.add(liquid);
-    const slosh = { n: new Vector3(0, 1, 0), v: new Vector3() }; // the surface normal in the box's own frame, and how fast it moves
-    const qBox = new Quaternion();
-    const upInBox = new Vector3();
-    const tmpV = new Vector3();
-    function stepLiquid(dt) {
-        qBox.setFromEuler(box.rotation);
-        upInBox.set(0, 1, 0).applyQuaternion(qBox.clone().invert());
-        // a spring pulls the surface back to level; damping takes the swing out of it
-        tmpV.copy(upInBox).sub(slosh.n).multiplyScalar(70).addScaledVector(slosh.v, -4.2);
-        slosh.v.addScaledVector(tmpV, dt);
-        slosh.n.addScaledVector(slosh.v, dt).normalize();
-        liquidU.uNormal.value.copy(slosh.n).applyQuaternion(qBox);
-        return slosh.v.lengthSq() > 1e-6 || slosh.n.distanceToSquared(upInBox) > 1e-6;
-    }
+    // a front and sides for each of the three colours: the words, the dot, the ending
+    const make = () => [new MeshPhysicalMaterial({ roughness: .4 }), new MeshPhysicalMaterial({ roughness: .4 })];
+    const skins = { word: make(), dot: make(), tld: make() };
 
-    // a fine darker rim round the edges, as thick glass shows where it turns away
-    const rimMat = new MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .1, side: BackSide, depthWrite: false });
-    const rimShell = new Mesh(new RoundedBoxGeometry(BW + .05, BH + .05, BD + .05, 6, .285), rimMat);
-    box.add(rimShell);
-    // the reflection: a bright streak along the top edge and a soft sheen across the face, printed
-    // on a sheet just in front of the front and of the underside, so it turns with the box
-    const sheenTex = (() => {
-        const cv = document.createElement('canvas');
-        cv.width = 1024;
-        cv.height = 280;
-        const g = cv.getContext('2d');
-        const along = g.createLinearGradient(0, 0, cv.width, 0); // fades out towards both ends
-        along.addColorStop(0, 'rgba(255,255,255,0)');
-        along.addColorStop(.12, 'rgba(255,255,255,1)');
-        along.addColorStop(.75, 'rgba(255,255,255,.85)');
-        along.addColorStop(1, 'rgba(255,255,255,0)');
-        g.fillStyle = along;
-        g.filter = 'blur(3px)';
-        g.fillRect(40, 30, cv.width - 80, 7);
-        g.fillRect(40, 30, cv.width - 80, 7); // twice, so the line itself is bright
-        g.filter = 'blur(14px)';
-        g.globalAlpha = .35;
-        g.fillRect(60, 40, cv.width - 120, 46);
-        // below the bright edge, the darker band of the room it mirrors: on light glass the
-        // reflection reads through this contrast
-        const band = g.createLinearGradient(0, 0, cv.width, 0);
-        band.addColorStop(0, 'rgba(25,32,45,0)');
-        band.addColorStop(.2, 'rgba(25,32,45,1)');
-        band.addColorStop(.8, 'rgba(25,32,45,1)');
-        band.addColorStop(1, 'rgba(25,32,45,0)');
-        g.fillStyle = band;
-        g.filter = 'blur(9px)';
-        g.globalAlpha = .13;
-        g.fillRect(70, 64, cv.width - 140, 26);
-        g.filter = 'none';
-        g.globalAlpha = 1;
-        const tex = new CanvasTexture(cv);
-        tex.colorSpace = SRGBColorSpace;
-        return tex;
-    })();
-    const sheenH = (BW - .1) * 280 / 1024;
-    function sheenSheet(onUnderside) {
-        const mat = new MeshBasicMaterial({ map: sheenTex, transparent: true, depthWrite: false, opacity: .9 });
-        const m = new Mesh(new PlaneGeometry(BW - .1, sheenH), mat);
-        if (onUnderside) {
-            // the underside's top edge, once it has rolled up, is the one along the front
-            m.rotation.x = Math.PI / 2;
-            m.position.set(0, -BH / 2 - .006, BD / 2 - sheenH / 2 + .02);
-        } else m.position.set(0, BH / 2 - sheenH / 2 + .02, BD / 2 + .006);
-        box.add(m);
-        return mat;
-    }
-    const sheen = sheenSheet(false);
-    const sheenUnder = sheenSheet(true);
-
-    // the two printed faces
-    const PX = 160; // canvas pixels per unit
-    function face(normalY) {
-        const cv = document.createElement('canvas');
-        cv.width = Math.round((BW - .1) * PX);
-        cv.height = Math.round((BH - .1) * PX);
-        const tex = new CanvasTexture(cv);
-        tex.colorSpace = SRGBColorSpace;
-        tex.anisotropy = 4;
-        const m = new Mesh(new PlaneGeometry(BW - .1, BH - .1), new MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-        if (normalY) { m.rotation.x = Math.PI / 2; m.position.y = -BH / 2 - .003; } else m.position.z = BD / 2 + .003;
-        box.add(m);
-        return { cv, tex, g: cv.getContext('2d'), mat: m.material };
-    }
-    const front = face(0);
-    const under = face(-1);
-
-    let colors = { ink: '#111214', dot: '#c98262', tld: '#98a2ad', glass: '#ffffff', glassA: .62, dark: false };
-    let song = null;
-    let songImg = null;
-
-    function paintFront() {
-        const { g, cv, tex } = front;
-        const h = cv.height;
-        g.clearRect(0, 0, cv.width, cv.height);
-        const fs = Math.round(h * .42);
-        g.font = `600 ${fs}px Inter, system-ui, sans-serif`;
-        g.textBaseline = 'middle';
-        const parts = [['stole', colors.ink], ['.', colors.dot], ['cc', colors.tld]];
-        const disc = h * .5;
-        const gap = h * .25;
-        const textW = parts.reduce((w, [t]) => w + g.measureText(t).width, 0);
-        let x = (cv.width - (disc + gap + textW)) / 2;
-        const cy = h / 2;
-        // the mark: a square with a corner taken, the piece floating off beside it (32-unit grid, as icon.svg)
-        g.save();
-        g.translate(x, cy - disc / 2);
-        g.scale(disc / 32, disc / 32);
-        g.fillStyle = colors.ink;
-        g.fill(MARK_BODY);
-        g.translate(24, 8);
-        g.rotate(14 * DEG);
-        g.fillStyle = colors.dot;
-        g.beginPath();
-        g.roundRect(-4.5, -4.5, 9, 9, 2.2);
-        g.fill();
-        g.restore();
-        x += disc + gap;
-        for (const [t, c] of parts) {
-            g.fillStyle = c;
-            g.fillText(t, x, cy + fs * .04);
-            x += g.measureText(t).width;
+    // ---- shapes: one em is 1, extruded backwards, centred on its own middle
+    const DEPTH = .2;
+    const shapes = new Map();
+    function letter(font, ch) {
+        const id = font + ch;
+        if (shapes.has(id)) return shapes.get(id);
+        const path = new ShapePath();
+        for (const c of GLYPHS[font][ch]) {
+            path.moveTo(c[0], c[1]);
+            for (let i = 2; i < c.length; i += 4) path.quadraticCurveTo(c[i], c[i + 1], c[i + 2], c[i + 3]);
         }
-        tex.needsUpdate = true;
+        const xs = GLYPHS[font][ch].flatMap((c) => c.filter((_, i) => i % 2 === 0)), ys = GLYPHS[font][ch].flatMap((c) => c.filter((_, i) => i % 2));
+        const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+        let geo;
+        if (ch === '.') {  // the dot is a ball, or a cube where the type is square
+            const r = (x1 - x0) / 2;
+            geo = font === 'inter' ? new SphereGeometry(r, 40, 28) : new RoundedBoxGeometry(r * 2, y1 - y0, r * 2, 3, r * .12);
+            geo.translate(0, 0, -r);
+        } else {
+            const b = .008;
+            geo = new ExtrudeGeometry(path.toShapes(false), { depth: DEPTH - b * 2, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 2, curveSegments: 7 });
+            geo.translate(-(x0 + x1) / 2, -(y0 + y1) / 2, -DEPTH + b);
+        }
+        const out = { geo, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+        shapes.set(id, out);
+        return out;
     }
 
-    function paintUnder() {
-        const { g, cv, tex } = under;
-        const h = cv.height;
-        g.clearRect(0, 0, cv.width, cv.height);
-        const pad = h * .26;
-        let x = pad;
-        const art = h * .58;
-        if (songImg) {
-            g.save();
-            g.beginPath();
-            g.roundRect(x, (h - art) / 2, art, art, art * .22);
-            g.clip();
-            g.drawImage(songImg, x, (h - art) / 2, art, art);
-            g.restore();
-            x += art + h * .2;
-        }
-        const fs = Math.round(h * .34);
-        g.font = `600 ${fs}px Inter, system-ui, sans-serif`;
-        g.textBaseline = 'middle';
-        g.fillStyle = colors.ink;
-        let title = song?.title || 'stole.cc';
-        const room = cv.width - x - pad;
-        if (g.measureText(title).width > room) {
-            while (title.length > 1 && g.measureText(`${title}…`).width > room) title = title.slice(0, -1);
-            title = `${title.trimEnd()}…`;
-        }
-        g.fillText(title, x, h / 2 + fs * .04);
-        tex.needsUpdate = true;
-    }
-
-    // camera: a touch above, framed so the box fills most of the canvas width
-    const camera = new PerspectiveCamera(30, 1, .1, 100);
-    function frame() {
-        const w = canvas.clientWidth || 1;
-        const h = canvas.clientHeight || 1;
-        renderer.setSize(w, h, false);
-        camera.aspect = w / h;
-        // the box stands in for the CSS box it's drawn over (host), so it's sized to match it
-        // (a little smaller, since it's seen at an angle and its near corners come forward)
-        const visibleW = (BW * w) / ((host.clientWidth || w * .8) * .9);
-        const dist = visibleW / camera.aspect / 2 / Math.tan((camera.fov * DEG) / 2);
-        camera.position.set(0, dist * .3, dist);
-        camera.lookAt(0, 0, 0);
+    // ---- where each letter is in the page
+    let letters = [], font = '', width = 0, height = 0, em = 1;
+    function lay() {
+        const box = h1.getBoundingClientRect(), cs = getComputedStyle(h1);
+        if (!box.width) return;
+        em = parseFloat(cs.fontSize);
+        font = /tektur/i.test(cs.fontFamily.split(',')[0]) ? 'tektur' : 'inter';
+        // the baseline: the foot of an empty inline box
+        const mark = document.createElement('span');
+        mark.style.cssText = 'display:inline-block;width:0;height:0';
+        const first = h1.querySelector('.wm-part');
+        first.appendChild(mark);
+        const base = mark.getBoundingClientRect().bottom - box.top;
+        mark.remove();
+        width = box.width + PAD * 2;
+        height = box.height + PAD * 2;
+        canvas.style.left = `${h1.offsetLeft - PAD}px`;
+        canvas.style.top = `${h1.offsetTop - PAD}px`;
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${height}px`;
+        renderer.setSize(width, height, false);
+        camera.aspect = width / height;
+        const dist = height / 2 / Math.tan((camera.fov * DEG) / 2);
+        camera.position.set(0, 0, dist);
+        camera.near = dist * .5;
+        camera.far = dist * 2;
         camera.updateProjectionMatrix();
-        render();
+        const was = letters;
+        letters = [];
+        word.clear();
+        const range = document.createRange();
+        for (const span of h1.querySelectorAll('.wm-part')) {
+            const skin = span.classList.contains('wm-dot') ? 'dot' : span.classList.contains('wm-tld') ? 'tld' : 'word';
+            const node = span.firstChild;
+            [...node.data].forEach((ch, i) => {
+                range.setStart(node, i);
+                range.setEnd(node, i + 1);
+                const r = range.getBoundingClientRect(), g = letter(font, ch);
+                const m = new Mesh(g.geo, skin === 'dot' ? skins.dot[0] : skins[skin]);
+                const pivot = new Group();
+                pivot.add(m);
+                pivot.position.set(r.left - box.left + PAD + g.cx * em - width / 2, height / 2 - (base + PAD) + g.cy * em, 0);
+                word.add(pivot);
+                const old = was[letters.length];
+                letters.push({ pivot, m, ch, yaw: old?.yaw || 0, pitch: old?.pitch || 0, spin: old?.spin || 0 });
+            });
+        }
+        wake();
     }
 
-    let rafId = 0;
-    let anim = null;
-    let roll = 0;                 // 0 = front, 1 = rolled up to the underside
-    let sheenBase = .9;
-    const REST = { x: .16, y: -.2 }; // a three-quarter view: some of the top and the right end
-    const lean = { x: 0, y: 0, tx: 0, ty: 0 };
-    const hand = { x: 0, y: 0, tx: 0, ty: 0 }; // how far it has been turned by dragging
-    let drag = null;
-    let home = null;      // gliding back after a drag
-    let homeTimer = 0;
-    let last = performance.now();
+    // ---- motion
+    const sound = reader();
     const motion = () => !opts.reduceMotion?.matches;
-    // a soft overshoot at the end, like something with a little weight settling
-    const easeOutBack = (x) => 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2;
-    function pose() {
-        const rot = REST.x + lean.x + hand.x - (Math.PI / 2) * roll;
-        box.rotation.set(rot, REST.y * (1 - roll * .35) + lean.y + hand.y, 0);
-        return rot;
-    }
-    function render() {
-        const rot = pose();
-        // each printed side fades as it turns away, so no sliver of it shows along the edge
-        // (seen from a little above, so a side that has rolled to the top still faces the camera a bit)
-        front.mat.opacity = clamp(Math.cos(rot) * 2.2 - .75, 0, 1);
-        sheen.opacity = sheenBase * clamp(Math.cos(rot) * 2 - .6, 0, 1);
-        sheenUnder.opacity = sheenBase * clamp(-Math.sin(rot) * 2 - .6, 0, 1);
-        under.mat.opacity = clamp(-Math.sin(rot) * 2.2 - .75, 0, 1);
-        renderer.render(scene, camera);
+    let out = 0, outAt = 0, playing = false, away = 0, visible = true, raf = 0, last = 0, kick = 0, shown = false;
+    const look = { x: null, y: null };
+    function pose(now, dt) {
+        const n = letters.length;
+        if (outAt) out = clamp((now - outAt) / 1100, 0, 1);
+        if (playing) { sound.update({ audio: opts.audio, now: now / 1000, dt, reduce: false }); kick = Math.max(sound.beat, sound.bass * .35); }
+        else kick = smooth(kick, 0, dt, .2);
+        let moving = (outAt && out < 1) || playing || kick > .005;
+        letters.forEach((l, i) => {
+            const o = EASE.outQuint(clamp(out * 1.5 - (i / n) * .5, 0, 1));
+            // at rest they face a point a little right of the middle; with a pointer about, they watch it
+            const px = l.pivot.position.x, py = l.pivot.position.y;
+            const tx = look.x === null ? width * .12 : look.x, ty = look.y === null ? -height * .2 : look.y;
+            const yawT = clamp(Math.atan2(tx - px, em * 3.6), -.62, .62) * o, pitchT = clamp(Math.atan2(-(ty - py), em * 5), -.3, .34) * o;
+            l.yaw = smooth(l.yaw, yawT, dt, .13 + i * .006);
+            l.pitch = smooth(l.pitch, pitchT, dt, .13 + i * .006);
+            if (Math.abs(l.yaw - yawT) > 5e-4 || Math.abs(l.pitch - pitchT) > 5e-4) moving = true;
+            // scrolled away: over backwards, one after another
+            const a = EASE.inOut(clamp(away * 1.7 - (i / n) * .7, 0, 1));
+            l.pivot.rotation.set(l.pitch - a * 1.45, l.yaw + a * .5, 0, 'YXZ');
+            l.pivot.position.z = -a * em * .5;
+            const s = em * (1 + (l.ch === '.' ? kick * .22 : 0));
+            l.m.scale.set(s, s, em * Math.max(.002, l.ch === '.' ? 1 : o * (1 + kick * .55)));
+        });
+        return moving;
     }
     function loop(now) {
-        rafId = 0;
-        const dt = Math.min(.064, (now - last) / 1000);
+        raf = 0;
+        const dt = Math.min(.05, Math.max(.001, (now - last) / 1000));
         last = now;
-        if (anim) {
-            const k = Math.min(1, (now - anim.t0) / anim.ms);
-            roll = anim.from + (anim.to - anim.from) * easeOutBack(k);
-            if (k >= 1) anim = null;
-        }
-        if (home) {
-            const k = Math.min(1, (now - home.t0) / home.ms);
-            const e = k < .5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2;
-            hand.tx = home.x * (1 - e);
-            hand.ty = home.y * (1 - e);
-            if (k >= 1) home = null;
-        }
-        const f = 1 - Math.exp(-dt / .12);
-        lean.x += (lean.tx - lean.x) * f;
-        lean.y += (lean.ty - lean.y) * f;
-        // the hand is followed closely, like the deck
-        const fh = 1 - Math.exp(-dt / .045);
-        hand.x += (hand.tx - hand.x) * fh;
-        hand.y += (hand.ty - hand.y) * fh;
-        const settled = Math.abs(lean.tx - lean.x) < 1e-4 && Math.abs(lean.ty - lean.y) < 1e-4
-            && Math.abs(hand.tx - hand.x) < 1e-4 && Math.abs(hand.ty - hand.y) < 1e-4;
-        pose();
-        const sloshing = stepLiquid(dt);
-        render();
-        if (anim || home || !settled || sloshing) wake();
+        if (!visible) return;
+        const moving = pose(now, dt);
+        if (shown) renderer.render(scene, camera);
+        if (moving) raf = requestAnimationFrame(loop);
     }
-    function wake() {
-        if (rafId) return;
-        last = performance.now();
-        rafId = requestAnimationFrame(loop);
-    }
-    // it leans a little towards the pointer, wherever it is on the page
+    function wake() { if (raf || !visible) return; last = performance.now(); raf = requestAnimationFrame(loop); }
+
     addEventListener('pointermove', (e) => {
-        if (e.pointerType !== 'mouse' || !motion()) return;
-        const r = host.getBoundingClientRect();
-        const dx = (e.clientX - (r.left + r.width / 2)) / innerWidth;
-        const dy = (e.clientY - (r.top + r.height / 2)) / innerHeight;
-        lean.ty = clamp(dx * .9, -.3, .45);
-        lean.tx = clamp(dy * .5, -.12, .2);
+        if (e.pointerType !== 'mouse' || !motion() || !visible) return;
+        const r = canvas.getBoundingClientRect();
+        look.x = e.clientX - r.left - width / 2;
+        look.y = height / 2 - (e.clientY - r.top);
         wake();
     }, { passive: true });
-    function flip(up) {
-        anim = { from: roll, to: up ? 1 : 0, t0: performance.now(), ms: motion() ? 520 : 1 };
-        wake();
-    }
+    document.documentElement.addEventListener('pointerleave', () => { look.x = look.y = null; wake(); });
+    new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (visible) wake(); }).observe(canvas);
+    let queued = 0;
+    new ResizeObserver(() => { cancelAnimationFrame(queued); queued = requestAnimationFrame(lay); }).observe(h1);
 
-    // drag to turn it a little, like the deck; it holds a moment after letting go, then glides back
-    const grip = opts.grip || host;
-    grip.addEventListener('pointerdown', (e) => {
-        if (e.pointerType === 'mouse' && e.button !== 0) return;
-        clearTimeout(homeTimer);
-        home = null;
-        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, hx: hand.tx, hy: hand.ty };
-        grip.setPointerCapture(e.pointerId);
-        grip.classList.add('is-grabbed');
-    });
-    grip.addEventListener('pointermove', (e) => {
-        if (!drag || e.pointerId !== drag.id) return;
-        const w = grip.clientWidth || 150;
-        hand.ty = clamp(drag.hy + ((e.clientX - drag.x) / w) * .9, -.35, .35);
-        hand.tx = clamp(drag.hx + ((e.clientY - drag.y) / w) * .9, -.2, .2);
-        wake();
-    });
-    function letGo(e) {
-        if (!drag || e.pointerId !== drag.id) return;
-        drag = null;
-        grip.classList.remove('is-grabbed');
-        clearTimeout(homeTimer);
-        homeTimer = setTimeout(() => {
-            home = { x: hand.tx, y: hand.ty, t0: performance.now(), ms: motion() ? 700 : 1 };
-            wake();
-        }, 1800);
-    }
-    grip.addEventListener('pointerup', letGo);
-    grip.addEventListener('pointercancel', letGo);
-
+    // each theme says what the letters are made of
     function setTheme(c) {
-        colors = { ...colors, ...c };
-        glass.color.set(colors.glass);
-        glass.opacity = colors.glassA;
-        liquidMat.color.set(colors.liquid || colors.dot);
-        liquidU.uSurface.value.set(colors.liquid || colors.dot).lerp(new Color(0xffffff), .38);
-        scene.environmentIntensity = colors.dark ? .6 : 1.35;
-        rimMat.opacity = colors.dark ? .35 : .09;
-        sheenBase = colors.dark ? .45 : .95;
-        paintFront();
-        paintUnder();
-        render();
+        const paint = ([front, sides], colour, own) => {
+            const base = new Color(colour);
+            front.color.copy(base);
+            sides.color.copy(c.side && !own ? new Color(c.side) : base.clone().multiplyScalar(c.dark ? .42 : .8));
+            for (const m of [front, sides]) {
+                m.metalness = c.metal || 0;
+                m.roughness = c.rough ?? .45;
+                m.iridescence = c.film || 0;
+                m.iridescenceIOR = 1.6;
+                m.iridescenceThicknessMaximum = c.thick || 400;
+                m.clearcoat = c.coat || 0;
+                m.clearcoatRoughness = .12;
+                m.needsUpdate = true;
+            }
+            // so the face reads as the colour it's meant to be, whatever the light
+            front.emissive.copy(base);
+            front.emissiveIntensity = c.lit ?? .25;
+            sides.emissive.copy(base);
+            sides.emissiveIntensity = c.sideLit || 0;
+        };
+        paint(skins.word, c.ink);
+        paint(skins.dot, c.dot, true);
+        paint(skins.tld, c.tld, true);
+        scene.environmentIntensity = c.env ?? (c.dark ? .7 : .9);
+        key.intensity = c.dark ? 1.5 : 1.9;
+        // another typeface: the letters are other ones
+        const f = /tektur/i.test(getComputedStyle(h1).fontFamily.split(',')[0]) ? 'tektur' : 'inter';
+        if (f !== font) lay();
+        if (shown && visible) { pose(performance.now(), .001); renderer.render(scene, camera); }
     }
+    setTheme(opts.colors);
+    lay();
 
-    async function setSong(t) {
-        song = t;
-        songImg = null;
-        paintUnder();
-        render();
-        if (!t?.art) return;
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.src = t.art.replace(/\/\d+x\d+bb\.\w+$/, '/120x120bb.webp');
-        try { await img.decode(); } catch { return; }
-        if (song !== t) return;
-        songImg = img;
-        paintUnder();
-        render();
-    }
-
-    new ResizeObserver(frame).observe(host);
-    document.fonts?.ready.then(() => { paintFront(); paintUnder(); render(); });
-    setTheme(opts.colors || {});
-    pose();
-    slosh.n.set(0, 1, 0).applyQuaternion(qBox.setFromEuler(box.rotation).invert());
-    stepLiquid(0);
-    frame();
-    return { flip, setTheme, setSong };
+    return {
+        setTheme,
+        setPlaying(p) { playing = !!p && motion(); wake(); },
+        // 0: the top of the page, 1: scrolled away
+        setAway(k) { k = motion() ? clamp(k, 0, 1) : 0; if (k !== away) { away = k; wake(); } },
+        // swaps the flat words for the solid ones, then pushes them out
+        async show() {
+            await renderer.compileAsync(scene, camera).catch(() => {});
+            lay();
+            shown = true;
+            pose(performance.now(), .001);
+            renderer.render(scene, camera);
+            h1.classList.add('is-solid');
+            canvas.classList.add('on');
+            outAt = performance.now();
+            if (!motion()) { out = 1; outAt = 0; }
+            wake();
+        },
+    };
 }
