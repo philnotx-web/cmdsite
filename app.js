@@ -1859,58 +1859,56 @@
         return d === 1 ? 'yesterday' : `${d} days ago`;
     }
 
-    // a cover as a thermal printer would do it: only dots and no dots, the brightness in how many
-    // (Atkinson's way of passing on what's left over). In grey if the picture can't be read.
-    function thermal(host, src) {
-        const im = new Image();
-        im.crossOrigin = 'anonymous';
-        im.onload = () => {
-            try {
-                const n = 100, c = el('canvas');
-                c.width = c.height = n;
-                const x = c.getContext('2d', { willReadFrequently: true });
-                x.drawImage(im, 0, 0, n, n);
-                const d = x.getImageData(0, 0, n, n), g = new Float32Array(n * n);
-                let lo = 255, hi = 0;
-                for (let i = 0; i < g.length; i++) { g[i] = d.data[i * 4] * 0.3 + d.data[i * 4 + 1] * 0.59 + d.data[i * 4 + 2] * 0.11; lo = Math.min(lo, g[i]); hi = Math.max(hi, g[i]); }
-                for (let i = 0; i < g.length; i++) g[i] = 24 + ((g[i] - lo) / Math.max(40, hi - lo)) * 250;
-                for (let i = 0; i < g.length; i++) {
-                    const on = g[i] < 128, left = (g[i] - (on ? 0 : 255)) / 8, col = i % n;
-                    d.data[i * 4] = 35; d.data[i * 4 + 1] = 34; d.data[i * 4 + 2] = 40; d.data[i * 4 + 3] = on ? 255 : 0;
-                    if (col < n - 1) { g[i + 1] += left; g[i + n + 1] += left; }
-                    if (col < n - 2) g[i + 2] += left;
-                    if (col > 0) g[i + n - 1] += left;
-                    g[i + n] += left; g[i + 2 * n] += left;
-                }
-                x.putImageData(d, 0, 0);
-                host.replaceChildren(c);
-            } catch { host.replaceChildren(im); }
-        };
-        im.onerror = () => {
-            if (!im.crossOrigin) return;
-            const plain = el('img');  // not allowed to read it: as it is, in grey
-            plain.alt = '';
-            plain.src = src;
-            plain.addEventListener('error', () => plain.remove());
-            host.replaceChildren(plain);
-        };
-        im.alt = '';
-        im.src = src;
+    // the colour of a record's spine: the cover's own, moved light or dark until the words on it are
+    // easy to read. Apple tells it for the playlist; for other songs it's taken from the picture.
+    const luma = (c) => c.reduce((sum, v, i) => { v /= 255; return sum + (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) * [0.2126, 0.7152, 0.0722][i]; }, 0);
+    function paintSpine(li, rgb) {
+        const light = luma(rgb) > 0.3, to = light ? 255 : 0;
+        for (let i = 0; i < 24 && (light ? luma(rgb) < 0.42 : luma(rgb) > 0.085); i++) rgb = rgb.map((v) => v + (to - v) * 0.08);
+        li.style.setProperty('--spine', `rgb(${rgb.map(Math.round).join(' ')})`);
+        li.classList.toggle('is-light', light);
+    }
+    function coverColour(img) {
+        try {
+            const n = 16, c = el('canvas');
+            c.width = c.height = n;
+            const x = c.getContext('2d', { willReadFrequently: true });
+            x.drawImage(img, 0, 0, n, n);
+            const d = x.getImageData(0, 0, n, n).data, sum = [0, 0, 0];
+            let all = 0;
+            for (let i = 0; i < d.length; i += 4) {
+                const w = 0.15 + (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2])) / 255;  // colour counts for more than grey
+                all += w;
+                for (let k = 0; k < 3; k++) sum[k] += d[i + k] * w;
+            }
+            return sum.map((v) => v / all);
+        } catch { return null; }
     }
 
-    // a line on the receipt: cover, name, what's under it, and when
-    function receiptRow({ kind = 'song', name, sub, href, song, at, now }) {
-        const li = el('li', `row is-${kind}${now ? ' is-now' : ''}`), art = el('span', 'row-art'), main = el('a', 'row-main'), when = el('span', 'row-meta', now ? 'NOW' : ago(at));
-        main.target = '_blank';
-        main.rel = 'noopener';
-        main.href = href || `https://music.apple.com/de/search?term=${encodeURIComponent(kind === 'artist' ? name : `${song.artist} ${name}`)}`;
-        main.append(el('span', 'row-title', name), el('span', 'row-sub', sub));
-        if (at && !now) when.dataset.at = at;
-        li.append(art, main, when);
-        lookUp(song).then((hit) => {
-            const src = hit.art || song.img;
-            if (src) thermal(art, src);
-            if (hit.url && kind === 'song') main.href = hit.url;
+    // a record in the pile, seen from the side: its cover small, name, artist, when
+    function spine(item) {
+        const li = el('li', 'spine'), a = el('a'), art = el('img'), text = el('span', 'spine-text'), when = el('span', 'spine-when');
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.href = `https://music.apple.com/de/search?term=${encodeURIComponent(`${item.artist} ${item.title}`)}`;
+        art.alt = '';
+        art.crossOrigin = 'anonymous';
+        art.addEventListener('error', () => art.removeAttribute('src'));
+        text.append(el('span', 'spine-title', item.title), el('span', 'sr-only', ' by '), el('span', 'spine-artist', item.artist));
+        a.append(art, text, when);
+        li.append(a);
+        li._when = when;
+        // no pile is ever quite straight
+        let h = 7;
+        for (const c of item.title) h = (h * 31 + c.charCodeAt(0)) % 9973;
+        li.style.setProperty('--off', `${(h % 17) - 8}px`);
+        li._ready = lookUp(item).then((hit) => {
+            const src = hit.art || item.img || '';
+            if (hit.url) a.href = hit.url;
+            if (hit.track?.bg) paintSpine(li, [1, 3, 5].map((i) => parseInt(hit.track.bg.slice(i, i + 2), 16)));
+            else art.addEventListener('load', () => { const rgb = coverColour(art); if (rgb) paintSpine(li, rgb); }, { once: true });
+            if (src) art.src = src;
+            return { src, url: a.href };
         });
         return li;
     }
@@ -2045,14 +2043,14 @@
     // Last.fm wants Pro even for the recent tracks now, so the helper on the Mac writes what was
     // played next to the Discord status (see History in helper/main.swift): "recent", the newest
     // plays, and "hist" with "hist0…", the newest 1,200 songs with when each last played. The list
-    // shows the newest on a receipt; the search finds songs, artists and albums, and when they last
-    // played, and prints another one.
+    // is a pile of records, the last one played on top; the search finds songs, artists and albums, and
+    // when they last played.
 
-    const playedEl = $('#played'), printer = $('#printer'), paper = $('#paper');
-    const playedQ = $('#playedQ'), playedCount = $('#playedCount');
+    const playedEl = $('#played'), pile = $('#pile'), spinesEl = $('#spines');
+    const playedQ = $('#playedQ'), playedCount = $('#playedCount'), playedAlso = $('#playedAlso');
     const playedKey = (o) => `${fold(o.title)}\u001f${fold(o.artist)}\u001f${fold(o.album)}`;
     let recentPlays = [], indexSongs = [], playedSongs = [];
-    let recentRaw = null, indexAt = null, inflating = false, playedSig = '';
+    let recentRaw = null, indexAt = null, inflating = false;
 
     async function inflate(b64) {
         const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -2097,137 +2095,155 @@
         nowPlayingKey = fromHelper?.now ? songKey(fromHelper.title, fromHelper.artist) : '';
         renderPlayedInfo();
         playedEl.hidden = !playedSongs.length && !fromHelper?.now;
-        playedCount.textContent = indexSongs.length ? `It remembers the last ${playedSongs.length.toLocaleString('en')} songs.` : '';
-        if (playedQ.value.trim()) return;  // a search is lying there: it stays
-        renderPlayedList();
+        renderPlayed();
     }
     function notePlay(title, artist, at) {
         const key = songKey(title, artist);
         if (at > (lastPlayed.get(key) || 0)) lastPlayed.set(key, at);
     }
 
-    const receiptDate = new Intl.DateTimeFormat('en-GB', { timeZone: CONFIG.timeZone, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-    const dashes = (double) => el('hr', `rc-line${double ? ' is-double' : ''}`);
-    const sum = (a, b, total) => { const p = el('div', `rc-sum${total ? ' is-total' : ''}`); p.append(el('span', '', a), el('span', '', b)); return p; };
-    // the bars at the foot: as wide as the digits of the moment say, the same for the same receipt
-    function bars(n) {
-        const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
-        let x = 0, seed = Math.floor(n / 1000) % 2147483647 || 1;
-        const add = (w) => { const r = document.createElementNS(NS, 'rect'); r.setAttribute('x', x); r.setAttribute('width', w); r.setAttribute('height', 10); svg.append(r); };
-        const step = (w, ink) => { if (ink) add(w); x += w; };
-        [1, 1, 1].forEach((w, i) => step(w, i % 2 === 0));
-        for (let i = 0; i < 56; i++) { seed = (seed * 48271) % 2147483647; step(1 + (seed % 3), i % 2 === 1); }
-        step(1, false); step(1, true); step(1, false); step(1, true);
-        svg.setAttribute('viewBox', `0 0 ${x} 10`);
-        svg.setAttribute('preserveAspectRatio', 'none');
-        svg.setAttribute('class', 'rc-bars');
-        svg.setAttribute('aria-hidden', 'true');
-        return svg;
-    }
-    // puts a receipt together: what it is, its parts ([heading, lines]), what comes under them
-    function receipt(what, parts, under, at) {
-        const head = el('div', 'rc-head'), foot = el('div', 'rc-foot');
-        head.append(el('span', 'rc-logo', 'stole.cc'), el('span', '', what), el('span', 'rc-date', `${receiptDate.format(new Date()).replace(',', ' ')}  Frankfurt`));
-        foot.append(bars(at), el('span', '', 'Thank you for listening'));
-        const body = parts.flatMap(([title, rows]) => {
-            const ol = el('ol', 'rows');
-            ol.append(...rows);
-            return title ? [el('h3', '', title), ol] : [ol];
-        });
-        return [head, dashes(), ...body, ...under, foot];
-    }
-    // the paper comes out line by line; what lay there before is torn off first
-    let printed = false;
-    const inSight = new Promise((ok) => {
-        if (!('IntersectionObserver' in window)) { ok(); return; }
-        const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) { io.disconnect(); ok(); } }, { rootMargin: '0px 0px -22% 0px' });
-        io.observe(printer);  // all of it: whoever jumps to the end of the page is past the slot already
-    });
-    function printOut(parts, again) {
-        const still = reduceMotion.matches || !paper.animate;
-        if (again && printed && !still) {
-            const old = paper.cloneNode(true), from = [...paper.querySelectorAll('canvas')];
-            old.removeAttribute('id');
-            old.setAttribute('aria-hidden', 'true');
-            old.inert = true;
-            old.querySelectorAll('canvas').forEach((c, i) => c.getContext('2d').drawImage(from[i], 0, 0));
-            old.style.cssText = 'position:absolute;z-index:1;left:0;right:0;top:49px;pointer-events:none';
-            printer.append(old);
-            old.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(24px, 60px) rotate(5deg)', opacity: 1, offset: 0.35 }, { transform: 'translate(90px, 420px) rotate(16deg)', opacity: 0 }], { duration: 620, easing: 'cubic-bezier(.4, 0, .8, .6)' }).onfinish = () => old.remove();
-        }
-        paper.replaceChildren(...parts);
-        if (still) { printed = true; return; }
-        if (printed && !again) return;  // it only changed a little: no need to print it all again
-        const feed = () => {
-            const lines = Math.max(8, Math.round(paper.offsetHeight / 21));
-            printed = true;
-            paper.style.visibility = '';
-            printer.classList.add('is-printing');
-            paper.getAnimations().forEach((a) => a.cancel());
-            const run = paper.animate([{ transform: 'translateY(-100%)' }, { transform: 'none' }], { duration: Math.min(2300, lines * 52), easing: `steps(${lines}, end)` });
-            run.onfinish = run.oncancel = () => printer.classList.remove('is-printing');
-        };
-        if (again) { feed(); return; }
-        paper.style.visibility = 'hidden';
-        inSight.then(() => { if (!printed) feed(); });
-    }
+    // ---- the pile. It's never built anew: a record that's still in it stays the same element and only
+    // slides to its new place, the others are pulled out to the side. So typing in the search moves
+    // what changes and nothing else, however fast it goes.
+    const PILE = 8, inPile = new Map();  // key -> its element
+    let piled = false, topKey = '';
+    const glide = { duration: 380, easing: 'cubic-bezier(.22, 1, .36, 1)' };
 
-    // the newest eight: what plays now first, then the plays (a song played twice in a row once)
-    function renderPlayedList(again = false) {
-        const list = [];
-        if (fromHelper?.now) list.push({ title: fromHelper.title, artist: fromHelper.artist, now: true });
-        const source = recentPlays.length ? recentPlays : playedSongs;
-        for (const p of source) {
-            if (list.length >= 8) break;
-            const prev = list[list.length - 1];
-            if (prev && songKey(prev.title, prev.artist) === songKey(p.title, p.artist)) continue;
-            list.push(p);
+    function setPile(items) {
+        const still = reduceMotion.matches || !pile.animate || !piled, base = pile.getBoundingClientRect().top;
+        const was = new Map([...inPile].map(([k, li]) => [k, li.getBoundingClientRect().top - base]));  // wherever it is on its way
+        const seen = new Map(), order = items.map((item) => {
+            const song = songKey(item.title, item.artist), n = (seen.get(song) || 0) + 1;  // the same song twice: two records
+            seen.set(song, n);
+            return [`${song}|${n}`, item];
+        });
+        const keep = new Set(order.map(([k]) => k));
+        for (const [k, li] of inPile) {
+            if (keep.has(k)) continue;
+            inPile.delete(k);
+            li.remove();
+            if (still) continue;
+            const gone = li.cloneNode(true);
+            gone.inert = true;
+            gone.setAttribute('aria-hidden', 'true');
+            gone.style.cssText += `;position:absolute;left:0;right:0;top:${was.get(k)}px;z-index:0`;
+            $('#spinesGone').append(gone);
+            gone.animate([{ translate: '0 0', opacity: 1 }, { translate: '46px 0', opacity: 0 }], { duration: 200, easing: 'ease-in', fill: 'forwards' }).onfinish = () => gone.remove();
         }
-        const sig = JSON.stringify(list.map((i) => [i.title, i.artist, i.at, i.now]));
-        if (sig === playedSig && !again) { tickPlayed(); return; }
-        playedSig = sig;
-        const rows = list.map((t) => receiptRow({ name: t.title, sub: t.artist, song: t, at: t.at, now: t.now }));
-        printOut(receipt('Played on my Mac', [['', rows]], [dashes(), sum(`${list.length} ${list.length === 1 ? 'song' : 'songs'}`, '$0.00'), sum('Total', '$0.00', true), dashes(true)], list[0]?.at || Date.now()), again);
+        spinesEl.replaceChildren(...order.map(([k, item]) => {
+            let li = inPile.get(k);
+            if (!li) { li = spine(item); inPile.set(k, li); }
+            li._item = item;
+            li.classList.toggle('is-now', !!item.now);
+            return li;
+        }));
+        tickPlayed();
+        if (!still) {
+            const floor = pile.getBoundingClientRect().top;
+            let fresh = 0;
+            for (const [k] of order) {
+                const li = inPile.get(k), y = was.get(k);
+                li._move?.cancel();
+                li._move = null;
+                if (y === undefined) li._move = li.animate([{ translate: '-34px 0', opacity: 0 }, { translate: '0 0', opacity: 1 }], { ...glide, delay: Math.min(120, 24 * fresh++), fill: 'backwards' });
+                else {
+                    const by = y - (li.getBoundingClientRect().top - floor);
+                    if (Math.abs(by) > 1) li._move = li.animate([{ translate: `0 ${by}px` }, { translate: '0 0' }], glide);
+                }
+            }
+        }
+        setTop(order[0], still);
     }
+    // the sleeve on top, lying there with its cover up
+    function setTop(first, still) {
+        const top = $('#pileTop'), key = first ? first[0] : '';
+        top.classList.toggle('is-on', !!first?.[1].now);
+        if (key === topKey) return;
+        topKey = key;
+        const li = first && inPile.get(key);
+        if (!li) { top.classList.add('is-empty'); return; }
+        li._ready.then(({ src }) => {
+            if (topKey !== key) return;
+            const img = new Image(), big = src.replace(/\/\d+x\d+bb/, '/600x600bb');
+            img.alt = '';
+            const show = () => {
+                if (topKey !== key) return;
+                top.style.setProperty('--cover', `url("${img.src}")`);
+                top.style.setProperty('--spine', li.style.getPropertyValue('--spine'));
+                if (top.classList.contains('is-empty') || !still) $('.pile-sleeve', top).animate?.([{ opacity: 0, translate: '0 -26px' }, { opacity: 1, translate: '0 0' }], { duration: 340, easing: glide.easing });
+                top.classList.remove('is-empty');
+            };
+            if (!src) { top.classList.add('is-empty'); return; }
+            img.onload = show;
+            img.onerror = () => { if (img.src !== src) img.src = src; };
+            img.src = big;
+        });
+    }
+    // the first time it comes into view it's piled up, from the bottom
+    function pileUp() {
+        piled = true;
+        if (reduceMotion.matches || !pile.animate) return;
+        const all = [...spinesEl.children];
+        all.forEach((li, i) => li.animate([{ translate: `${i % 2 ? 60 : -60}px -90px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], { duration: 460, easing: 'cubic-bezier(.3, 1.2, .5, 1)', delay: (all.length - 1 - i) * 65, fill: 'backwards' }));
+        $('#pileTop').animate([{ translate: '0 -120px', opacity: 0 }, { translate: '0 0', opacity: 1 }], { duration: 560, easing: 'cubic-bezier(.3, 1.2, .5, 1)', delay: all.length * 65, fill: 'backwards' });
+    }
+    if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting) && spinesEl.children.length) { io.disconnect(); pileUp(); } }, { rootMargin: '0px 0px -25% 0px' });
+        io.observe(pile);
+    } else piled = true;
+
     function tickPlayed() {
-        $$('.row-meta[data-at]', paper).forEach((m) => { m.textContent = ago(+m.dataset.at); });
+        for (const li of inPile.values()) li._when.textContent = li._item.now ? 'Now' : ago(li._item.at);
     }
     setInterval(tickPlayed, 30000);
 
-    // the search: songs, artists, albums, each with when it last played, on a receipt of its own
-    function renderPlayedSearch() {
-        const words = playedQ.value.split(/\s+/).map(fold).filter(Boolean);
-        if (!words.length) { renderPlayedList(true); return; }
-        const hit = (text) => { const f = fold(text); return words.every((w) => f.includes(w)); };
-        const songs = playedSongs.filter((s) => hit(`${s.title} ${s.artist} ${s.album}`)).slice(0, 5);
-        const artists = new Map(), albums = new Map();
-        for (const s of playedSongs) {   // newest first: the first song of each is its newest
-            // "Bladee, Ecco2k": a song for each of them
-            const names = s.artist.split(/\s*(?:,|&|\s+x\s+|\s+(?:feat|ft)\.?\s)\s*/i).filter(Boolean);
-            for (const name of names) {
-                const a = fold(name);
-                if (!artists.has(a)) artists.set(a, { name, at: s.at, count: 0, song: s });
-                artists.get(a).count++;
+    // without a search the newest: what plays now first, then the plays (a song played twice in a row
+    // once). With one, the songs that match, and the artists and albums with that name beside them.
+    function renderPlayed() {
+        const words = playedQ.value.split(/\s+/).map(fold).filter(Boolean), all = playedSongs.length;
+        playedAlso.replaceChildren();
+        playedEl.classList.toggle('is-searching', !!words.length);
+        if (!words.length) {
+            const list = [];
+            if (fromHelper?.now) list.push({ title: fromHelper.title, artist: fromHelper.artist, now: true });
+            for (const p of recentPlays.length ? recentPlays : playedSongs) {
+                if (list.length >= PILE) break;
+                const prev = list[list.length - 1];
+                if (prev && songKey(prev.title, prev.artist) === songKey(p.title, p.artist)) continue;
+                list.push(p);
             }
-            if (s.album) {
-                const k = `${fold(s.album)}\u001f${fold(names[0] || '')}`;
-                if (!albums.has(k)) albums.set(k, { name: s.album, artist: s.artist, at: s.at, song: s });
+            setPile(list);
+            pile.classList.remove('is-none');
+            playedCount.textContent = indexSongs.length ? `It remembers the last ${all.toLocaleString('en')} songs.` : '';
+            return;
+        }
+        const hit = (text) => { const f = fold(text); return words.every((w) => f.includes(w)); };
+        const songs = playedSongs.filter((x) => hit(`${x.title} ${x.artist} ${x.album}`));
+        const groups = new Map();
+        for (const x of songs) {   // newest first: the first song of each is its newest
+            // "Bladee, Ecco2k": a song for each of them
+            const names = x.artist.split(/\s*(?:,|&|\s+x\s+|\s+(?:feat|ft)\.?\s)\s*/i).filter(Boolean);
+            for (const [kind, name] of [...names.map((n) => ['Artist', n]), ['Album', x.album.replace(/ - (Single|EP)$/, '')]]) {
+                if (!name || !hit(name)) continue;
+                const k = kind + fold(name), g = groups.get(k);
+                if (g) g.count++; else groups.set(k, { kind, name, at: x.at, count: 1 });
             }
         }
-        const foundArtists = [...artists.values()].filter((g) => hit(g.name)).slice(0, 3);
-        const foundAlbums = [...albums.values()].filter((g) => hit(`${g.name} ${g.artist}`)).slice(0, 3);
-        const parts = [
-            ['Songs', songs.map((s) => receiptRow({ name: s.title, sub: s.album ? `${s.artist} · ${s.album}` : s.artist, song: s, at: s.at }))],
-            ['Artists', foundArtists.map((g) => receiptRow({ kind: 'artist', name: g.name, sub: `${g.count} ${g.count === 1 ? 'song' : 'songs'}`, song: g.song, at: g.at }))],
-            ['Albums', foundAlbums.map((g) => receiptRow({ kind: 'album', name: g.name, sub: g.artist, song: g.song, at: g.at }))],
-        ].filter(([, rows]) => rows.length);
-        const said = `“${playedQ.value.trim()}”`;
-        const none = parts.length ? [] : [el('p', 'rc-none', `Nothing played lately matches ${said}.`)];
-        printOut(receipt(`Search: ${said}`, parts, [...none, dashes(true)], Date.now()), true);
+        playedAlso.replaceChildren(...[...groups.values()].sort((a, b) => b.count - a.count).slice(0, 3).map((g) => {
+            const li = el('li'), b = el('button');
+            b.type = 'button';
+            b.append(el('span', 'also-kind', g.kind), el('span', 'also-name', g.name), el('span', 'also-when', `${g.count} ${g.count === 1 ? 'song' : 'songs'} · ${ago(g.at)}`));
+            b.addEventListener('click', () => { playedQ.value = g.name; renderPlayed(); });
+            li.append(b);
+            return li;
+        }));
+        setPile(songs.slice(0, PILE));
+        pile.classList.toggle('is-none', !songs.length);
+        playedCount.textContent = songs.length ? `${songs.length.toLocaleString('en')} of ${all.toLocaleString('en')} songs${songs.length > PILE ? `, the last ${PILE} on the pile` : ''}` : 'Nothing I played lately has that name.';
     }
     let searchTimer = 0;
-    playedQ.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderPlayedSearch, 420); });
-    playedQ.addEventListener('keydown', (e) => { if (e.key === 'Escape' && playedQ.value) { e.stopPropagation(); playedQ.value = ''; renderPlayedSearch(); } });
+    playedQ.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderPlayed, 110); });
+    playedQ.addEventListener('keydown', (e) => { if (e.key === 'Escape' && playedQ.value) { e.stopPropagation(); playedQ.value = ''; renderPlayed(); } });
 
     // ---- installable: a service worker that asks the network first (see sw.js) -------------
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
