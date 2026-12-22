@@ -70,14 +70,14 @@
 
     // ---- theme ---------------------------------------------------------------------
 
-    const THEMES = ['light', 'dark', 'sky', 'aurora', 'chrome', 'holo', 'cyber'];
-    const systemDark = matchMedia('(prefers-color-scheme: dark)');
+    const THEMES = ['cyber', 'orbit', 'abyss', 'rain', 'dunes', 'clouds', 'mercury', 'paper'];
     const themeColor = $('meta[name="theme-color"]');
     let turntable = null;
     let miniEq = null;  // the little equalizer at the top left
     let wordmark = null;  // stole.cc as solid letters, over the flat ones
-    let backdrop = null;  // the moving backdrop of the aurora, chrome and holo themes (bg.js)
-    let world = null;     // and the 3D one of the cyber theme (cyber.js)
+    let backdrop = null;  // what moves behind the page: seven of the worlds (bg.js) …
+    let world = null;     // … and the 3D one of the cyber theme (cyber.js)
+    const worldBtn = $('#worldBtn'), worldsEl = $('#worlds');
 
     function applyTheme(t, save) {
         root.dataset.theme = t;
@@ -87,8 +87,9 @@
         turntable?.setTheme(readTurntableColors());
         wordmark?.setTheme(readWordmarkColors());
         miniEq?.theme();
-        backdrop?.theme(t);
-        world?.theme(t);
+        worldBtn.dataset.shot = t;
+        $('#worldName').textContent = t[0].toUpperCase() + t.slice(1);
+        return Promise.all([backdrop?.theme(t), world?.theme(t)]);
     }
     function readTurntableColors() {
         const cs = getComputedStyle(root);
@@ -108,23 +109,36 @@
             lit: parseFloat(v('--wm-lit')), sideLit: parseFloat(v('--wm-side-lit')), dark: cs.colorScheme === 'dark',
         };
     }
-    // a new theme opens as a circle from where it was picked (or the middle, from the keyboard)
-    function switchTheme(t, from) {
-        if (t === root.dataset.theme) return;
+    // a new theme opens as a circle from where it was picked (or the middle, from the keyboard), once
+    // its world is ready to be drawn
+    let wanted = '';
+    async function switchTheme(t, from) {
+        if (t === (wanted || root.dataset.theme)) return;
+        wanted = t;
+        const soon = (job, ms) => Promise.race([job, new Promise((ok) => setTimeout(ok, ms))]);
+        await soon(prepareWorld(t), 2500);
+        if (wanted !== t) return;  // another was picked meanwhile
+        wanted = '';
         if (!document.startViewTransition || reduceMotion.matches) { applyTheme(t, true); return; }
         const x = from ? from.left + from.width / 2 : innerWidth / 2;
         const y = from ? from.top + from.height / 2 : innerHeight / 2;
         root.style.setProperty('--vt-x', `${x}px`);
         root.style.setProperty('--vt-y', `${y}px`);
         root.style.setProperty('--vt-r', `${Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))}px`);
-        document.startViewTransition(() => applyTheme(t, true));
+        document.startViewTransition(() => soon(applyTheme(t, true), 700));
     }
-    const cycleTheme = () => switchTheme(THEMES[(THEMES.indexOf(root.dataset.theme) + 1) % THEMES.length]);
-    $$('.theme-pick').forEach((b) => b.addEventListener('click', () => switchTheme(b.dataset.pick, b.getBoundingClientRect())));
-    systemDark.addEventListener('change', () => {
-        if (!THEMES.includes(store.get('stole:theme'))) applyTheme(systemDark.matches ? 'dark' : 'light', false);
+    const cycleTheme = () => switchTheme(THEMES[(THEMES.indexOf(wanted || root.dataset.theme) + 1) % THEMES.length]);
+    // the panel with all of them
+    const openWorlds = (on) => { worldsEl.hidden = !on; worldBtn.setAttribute('aria-expanded', String(on)); };
+    worldBtn.addEventListener('click', () => openWorlds(worldsEl.hidden));
+    document.addEventListener('pointerdown', (e) => { if (!worldsEl.hidden && !e.target.closest('.world')) openWorlds(false); });
+    $('.world').addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !worldsEl.hidden) { e.stopPropagation(); openWorlds(false); worldBtn.focus(); return; }
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], picks = $$('.theme-pick'), at = picks.indexOf(document.activeElement);
+        if (step && at >= 0) { e.preventDefault(); picks[(at + step + picks.length) % picks.length].focus(); }
     });
-    applyTheme(root.dataset.theme || 'light', false);
+    $$('.theme-pick').forEach((b) => b.addEventListener('click', () => switchTheme(b.dataset.pick, b.firstElementChild.getBoundingClientRect())));
+    applyTheme(THEMES.includes(root.dataset.theme) ? root.dataset.theme : 'cyber', false);
 
     // ---- clock ---------------------------------------------------------------------
 
@@ -154,9 +168,12 @@
         const ok = await copyText(btn.dataset.copy);
         toast(ok ? `Copied ${btn.dataset.copyName || btn.dataset.copy}` : 'Couldn’t copy');
         if (!ok) return;
-        btn.textContent = 'Copied';
-        btn.classList.add('is-done');
-        setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('is-done'); }, 1400);
+        // the key says so for a moment
+        const says = btn.querySelector('.cap-val') || btn, was = says.dataset.was || says.textContent;
+        says.dataset.was = was;
+        says.textContent = 'Copied';
+        clearTimeout(btn._back);
+        btn._back = setTimeout(() => { says.textContent = was; }, 1400);
     }));
 
     // ---- audio ---------------------------------------------------------------------
@@ -303,7 +320,7 @@
     let queue = [];
     let current = null;
     let errorStreak = 0;
-    let wall = null;       // the wall of covers (set up with the playlist below)
+    let box = null;        // the crate of records (set up with the playlist below)
     let liveSync = null;   // keeps the live strip's button in step with what plays (set up below)
     let liveFromLanyard = null;  // the helper's "what plays", read with the Discord status (set up below)
     let playedFromLanyard = null;  // the helper's "what was played", read the same way (set up below)
@@ -335,7 +352,7 @@
         if (art) flatLabel.src = coverUrl(t, 300);
         renderPlayedInfo();
         plRows.forEach((r) => r.classList.toggle('is-current', r._track === t));
-        wall?.mark();
+        box?.mark();
         liveSync?.();
         // the title and artist slide in fresh for each song
         const npText = $('.np-text');
@@ -433,35 +450,25 @@
         on('previoustrack', prevTrack);
     }
 
-    // ---- the playlist: a grid of covers, folded to a few rows until it's opened ----------
+    // ---- the playlist: its index ------------------------------------------------------------
+    // Every song in a line. A click plays it; under the mouse, the crate beside it flips to it.
 
     const plList = $('#plList');
-    const plWrap = $('#plWrap');
-    const plMore = $('#plMore');
-    const plRows = tracks.map((t, i) => {
-        const li = el('li');
-        li.style.setProperty('--i', String(i % 24));
-        const card = el('button', 'song');
-        card.type = 'button';
-        card._track = t;
-        const cover = el('span', 'song-cover');
-        const art = el('img');
-        art.alt = '';
-        art.width = art.height = 300;
-        art.loading = 'lazy';
-        art.decoding = 'async';
-        if (t.art) { art.src = coverUrl(t, 300); art.srcset = `${coverUrl(t, 300)} 1x, ${coverUrl(t, 600)} 2x`; }
-        if (t.bg) cover.style.background = t.bg;
-        cover.append(art, el('span', 'song-play'));
-        const text = el('span', 'song-text');
+    const plRows = tracks.map((t) => {
+        const li = el('li'), row = el('button', 'track');
+        row.type = 'button';
+        row._track = t;
+        const text = el('span', 'track-text');
         // the name a screen reader says is what's written: "Wrist Cry by Bladee"
-        text.append(el('span', 'song-title', t.title), el('span', 'sr-only', ' by '), el('span', 'song-artist', t.artist));
-        card.append(cover, text);
-        card.addEventListener('click', () => playTrack(t));
-        card.addEventListener('pointerenter', () => turntable?.preload(t), { passive: true });
-        li.appendChild(card);
+        text.append(el('span', 'track-title', t.title), el('span', 'sr-only', ' by '), el('span', 'track-artist', t.artist));
+        const no = el('span', 'track-no', String(t.no).padStart(3, '0'));
+        no.setAttribute('aria-hidden', 'true');
+        row.append(no, text, el('span', 'track-len', t.ms ? fmtTime(t.ms / 1000) : ''));
+        row.addEventListener('click', () => { playTrack(t); box?.show(t); });
+        row.addEventListener('pointerenter', () => turntable?.preload(t), { passive: true });
+        li.appendChild(row);
         plList.appendChild(li);
-        return card;
+        return row;
     });
 
     const plEmpty = el('li', 'pl-empty', 'No songs match');
@@ -473,230 +480,222 @@
     const plOpen = $('#plOpen');
     if (PLAYLIST.url) plOpen.href = PLAYLIST.url; else plOpen.hidden = true;
 
-    const crate = plWrap.closest('.crate');
-    let columns = 0;
-    function measureFold() {
-        const first = plList.firstElementChild;
-        if (!first || !first.offsetHeight) return;  // the grid is hidden (the wall is showing): keep the last measure
-        const n = getComputedStyle(plList).gridTemplateColumns.split(' ').length;
-        if (n !== columns) { columns = n; plRows.forEach((card, i) => card.parentElement.style.setProperty('--c', String((i % n) / n))); }
-        const gap = parseFloat(getComputedStyle(plList).rowGap) || 0;
-        // set on the whole section: the terminal beside the grid is as tall as the folded grid
-        crate.style.setProperty('--fold', `${Math.round(first.offsetHeight * 2.6 + gap * 2)}px`);
-    }
-    if ('ResizeObserver' in window) new ResizeObserver(measureFold).observe(plList);
-    measureFold();
-
-    // under the mouse a cover leans towards the pointer, with the light sliding over it
-    if (matchMedia('(hover: hover)').matches && !reduceMotion.matches) {
-        let cover = null, box = null;
-        plList.addEventListener('pointermove', (e) => {
-            if (e.pointerType !== 'mouse') return;
-            const song = e.target.closest('.song');
-            if (!song) { cover = null; return; }
-            // measured once per cover (the button, which doesn't lean), and again after scrolling
-            if (cover !== song.firstElementChild) { cover = song.firstElementChild; box = song.getBoundingClientRect(); }
-            const x = clamp((e.clientX - box.left) / box.width, 0, 1), y = clamp((e.clientY - box.top) / box.width, 0, 1);
-            cover.style.setProperty('--ry', `${((x - .5) * 26).toFixed(1)}deg`);
-            cover.style.setProperty('--rx', `${((.5 - y) * 22).toFixed(1)}deg`);
-            cover.style.setProperty('--gx', `${(x * 100).toFixed(0)}%`);
-            cover.style.setProperty('--gy', `${(y * 100).toFixed(0)}%`);
-        }, { passive: true });
-        addEventListener('scroll', () => { cover = null; }, { passive: true });
-    }
-
-    // opening and folding the grid: its height glides between the two
-    function setOpen(open, animate = true) {
-        const from = plWrap.getBoundingClientRect().height;
-        plWrap.classList.toggle('is-open', open);
-        plMore.textContent = open ? 'Show less' : `Show all ${tracks.length} songs`;
-        plMore.setAttribute('aria-expanded', String(open));
-        if (!animate || reduceMotion.matches || !plWrap.animate) return;
-        const to = plWrap.getBoundingClientRect().height;
-        plWrap.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: 380, easing: 'cubic-bezier(.65, 0, .35, 1)' });
-    }
-    plMore.addEventListener('click', () => {
-        const open = !plWrap.classList.contains('is-open');
-        setOpen(open);
-        if (!open) plWrap.scrollIntoView({ block: 'nearest', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
-    });
-    setOpen(false, false);
-
     // the filter looks through titles, artists and albums ("eversince" finds the whole album).
     // Case, accents, spaces and punctuation don't count, and with several words each has to be
     // found somewhere (in any order): "bladee ever" finds Bladee's songs on Eversince.
     const fold = (s) => (s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
-    const haystack = new Map(plRows.map((card) => [card, fold(`${card._track.title} ${card._track.artist} ${card._track.album || ''}`)]));
+    const haystack = new Map(plRows.map((row) => [row, fold(`${row._track.title} ${row._track.artist} ${row._track.album || ''}`)]));
     $('#plFilter').addEventListener('input', (e) => {
         const raw = e.target.value.trim();
         const whole = fold(raw), words = raw.split(/\s+/).map(fold).filter(Boolean);
         let shown = 0;
-        plRows.forEach((card) => {
-            const h = haystack.get(card);
+        plRows.forEach((row) => {
+            const h = haystack.get(row);
             const hit = !whole || h.includes(whole) || (words.length > 1 && words.every((w) => h.includes(w)));
-            card.parentElement.hidden = !hit;
+            row.parentElement.hidden = !hit;
             if (hit) shown++;
         });
         plEmpty.hidden = shown > 0;
-        plWrap.classList.toggle('is-filtered', !!whole); // a search shows every match, folded or not
-        plMore.hidden = !!whole;
+        plList.scrollTop = 0;
+        box.fill();
     });
 
-    // ---- the wall: the same songs as covers in 3D ---------------------------------------------
-    // A row of covers in perspective, the one in the middle facing you: drag it, swipe it, use the
-    // arrow keys or the slider; a click on a side cover brings it to the middle, a click on the
-    // middle one plays it. It shows the songs the filter lets through, and marks the one playing.
-    // Only the covers near the middle are on the page at once.
+    // ---- the crate: the same songs as records, to flip through ----------------------------------
+    // The sleeves stand one behind the other and you look in from above. pos is the place in the row:
+    // the sleeve at pos stands in front, a little pulled out, with its record peeking out; those after
+    // it wait behind; those before it have tipped over towards you, down behind the front board.
+    // Drag or swipe it, use the arrow keys, or click a sleeve further back; a click on the front one
+    // plays it. Until someone does any of that, scrolling flips through it: it arrives at the song
+    // that's on when the crate is in the middle of the screen. It holds the songs the filter lets
+    // through. Only the twenty sleeves in sight are on the page.
 
-    wall = (() => {
-        const box = $('#wall'), stage = $('#wallStage'), scrub = $('#wallScrub'), main = $('.crate-main');
-        const info = $('.wall-info'), wTitle = $('#wallTitle'), wArtist = $('#wallArtist');
-        const R = 8;
-        let items = [], pos = 0, target = 0, raf = 0, last = 0, center = -1, drag = null, wheel = 0, on = false;
-        const slots = Array.from({ length: R * 2 + 1 }, () => {
-            const b = el('button', 'wall-item');
-            b.type = 'button';
-            b.tabIndex = -1;
-            const img = el('img');
+    box = (() => {
+        const host = $('#box'), stage = $('#boxStage'), card = $('#boxCard'), index = $('.index');
+        const BEHIND = 15, N = BEHIND + 4, GAP = 0.074;
+        let items = tracks, pos = 0, target = 0, raf = 0, last = 0, front = -1, size = 400, drag = null, wheel = 0, touched = false, overIndex = false, upRow = null;
+        const slots = Array.from({ length: N }, () => {
+            const b = el('div', 'sleeve'), disc = el('span', 'sleeve-disc'), face = el('span', 'sleeve-front'), img = el('img'), play = el('span', 'sleeve-play');
             img.alt = '';
             img.decoding = 'async';
             img.draggable = false;
-            b.appendChild(img);
+            disc.append(el('i'));
+            face.append(img);
+            play.innerHTML = '<svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.9l10.2-6.4a1 1 0 0 0 0-1.8L9.5 4.7A1 1 0 0 0 8 5.6Z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>';
+            b.append(disc, face, play);
+            b.style.visibility = 'hidden';
             stage.appendChild(b);
-            b._i = -1;
-            return b;
+            return { b, img, i: -1, big: false };
         });
-        const coverPx = () => parseFloat(getComputedStyle(box).getPropertyValue('--cover')) || 260;
-        function layout() {
-            const base = Math.round(pos), cover = coverPx();
-            const gap = cover * 0.66, side = cover * 0.26;
-            slots.forEach((b, k) => {
-                const i = base + k - R;
-                if (i < 0 || i >= items.length) { b.style.visibility = 'hidden'; b._i = -1; return; }
-                const t = items[i], d = i - pos, a = Math.abs(d), sgn = Math.sign(d);
-                const big = a < 1.6;
-                if (b._i !== i || b._big !== big) {
-                    b._i = i; b._big = big;
-                    b.firstChild.src = coverUrl(t, big ? 600 : 300);
-                    b.setAttribute('aria-label', `${t.title} by ${t.artist}`);
-                }
-                const x = a < 1 ? d * gap : sgn * (gap + (a - 1) * side);
-                const rot = -Math.max(-1, Math.min(1, d)) * 58;
-                const z = -Math.min(a, 1) * 250 - Math.max(0, a - 1) * 46;
-                b.style.visibility = '';
-                b.style.transform = `translate3d(${x.toFixed(1)}px, 0, ${z.toFixed(1)}px) rotateY(${rot.toFixed(2)}deg)`;
-                b.style.zIndex = String(1000 - Math.round(a * 10));
-                b.style.opacity = a > R - 1.5 ? String(Math.max(0, (R - a) / 1.5).toFixed(2)) : '1';
-                b.style.setProperty('--shade', (Math.min(1, a) * 0.4).toFixed(2));
-                b.classList.toggle('is-center', a < 0.5);
-                b.classList.toggle('is-current', t === current);
-            });
-            const ci = Math.max(0, Math.min(items.length - 1, Math.round(pos)));
-            if (items[ci] && ci !== center) {
-                center = ci;
-                wTitle.textContent = items[ci].title;
-                wArtist.textContent = items[ci].artist;
-                info.classList.remove('is-new'); void info.offsetWidth; info.classList.add('is-new');
-                scrub.value = String(ci);
-                box.setAttribute('aria-activedescendant', '');
-                box.setAttribute('aria-label', `Covers: ${items[ci].title} by ${items[ci].artist} (${ci + 1} of ${items.length}). Arrow keys move, Enter plays.`);
+        const measure = () => { size = slots[0].b.offsetWidth || size; };
+        const smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+
+        // which song a sleeve has: a small cover, and a big one once it comes near the front
+        function dress(s, i, near) {
+            const t = items[i];
+            if (s.i !== i || s.t !== t) {
+                s.i = i; s.t = t; s.big = false;
+                if (t.art) s.img.src = coverUrl(t, 300); else s.img.removeAttribute('src');
+                s.b.style.setProperty('--bg-cover', t.bg || '#33363d');
+                s.b.classList.toggle('is-current', t === current);
             }
-            if (!items.length) { wTitle.textContent = 'No songs match'; wArtist.textContent = ''; }
+            if (near && !s.big && t.art) {
+                s.big = true;
+                const im = new Image();
+                im.src = coverUrl(t, 600);
+                im.decode().then(() => { if (s.t === t) s.img.src = im.src; }).catch(() => {});
+            }
+        }
+        function layout() {
+            const base = Math.floor(pos);
+            for (let k = 0; k < N; k++) {
+                const i = base - 2 + k, s = slots[((i % N) + N) % N];
+                if (i < 0 || i >= items.length) { if (s.i !== -1) { s.i = -1; s.t = null; s.b.style.visibility = 'hidden'; } continue; }
+                const d = i - pos;
+                dress(s, i, d > -1 && d < 2);
+                // standing (d >= 0): leaning back a little, the front one upright and pulled up;
+                // tipping over (0 to -1): it swings down towards you, and is gone behind the board
+                const over = smooth(-d), up = d >= 0 ? smooth(1 - d) : 1 - over;
+                const lean = d >= 0 ? 8 - 5 * up : 3 - 57 * over;
+                const y = -size * (0.10 * up) + size * 0.06 * over, z = -Math.max(0, d) * size * GAP + size * 0.02 * over;
+                s.b.style.visibility = d <= -1 ? 'hidden' : '';
+                s.b.style.transform = `translate3d(0, ${y.toFixed(1)}px, ${z.toFixed(1)}px) rotateX(${lean.toFixed(2)}deg)`;
+                s.b.style.zIndex = String(2000 - i);
+                s.b.style.opacity = d > BEHIND - 2 ? Math.max(0, (BEHIND + 1 - d) / 3).toFixed(2) : '';
+                s.b.style.setProperty('--shade', (d > 0 ? Math.min(0.62, 0.08 + d * 0.05) * (1 - up * 0.9) : 0).toFixed(3));
+                s.b.classList.toggle('is-front', Math.abs(d) < 0.3);
+            }
+            const at = clamp(Math.round(pos), 0, items.length - 1);
+            if (items[at] && (front !== at || card._t !== items[at])) name(at);
+        }
+        // the card on the front board, the line in the index and what a screen reader hears: the front one
+        function name(i) {
+            const t = items[i];
+            front = i;
+            card._t = t;
+            $('#boxNo').textContent = String(t.no).padStart(3, '0');
+            $('#boxTitle').textContent = t.title;
+            $('#boxArtist').textContent = t.artist;
+            $('#boxLen').textContent = t.ms ? fmtTime(t.ms / 1000) : '';
+            if (!raf || Math.abs(target - pos) < 1.2) { card.classList.remove('is-new'); void card.offsetWidth; card.classList.add('is-new'); }
+            host.setAttribute('aria-valuenow', String(i + 1));
+            host.setAttribute('aria-valuetext', `${t.title} by ${t.artist}, ${i + 1} of ${items.length}`);
+            upRow?.classList.remove('is-up');
+            upRow = plRows[t.no - 1];
+            upRow.classList.add('is-up');
+        }
+        // the index follows, unless someone is in it
+        function follow(k) {
+            if (overIndex || !items[front] || index.contains(document.activeElement)) return false;
+            const li = plRows[items[front].no - 1].parentElement;
+            const to = clamp(li.offsetTop - plList.offsetTop - plList.clientHeight * 0.42, 0, plList.scrollHeight - plList.clientHeight), by = to - plList.scrollTop;
+            if (Math.abs(by) < 1.5) return false;
+            plList.scrollTop += Math.abs(by) < 4 ? Math.sign(by) * 1.5 : by * k;
+            return true;
         }
         function frame(ts) {
             raf = 0;
-            const dt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016);
+            const dt = Math.min(0.1, last ? (ts - last) / 1000 : 0.016);
             last = ts;
-            if (!drag) pos += (target - pos) * (1 - Math.exp(-dt * (reduceMotion.matches ? 80 : 9)));
+            if (!drag?.moved) {
+                // far away it riffles there at a steady pace, and settles softly on the last few
+                const by = target - pos, quick = by * (1 - Math.exp(-dt * (reduceMotion.matches ? 200 : 8)));
+                pos += reduceMotion.matches ? quick : clamp(quick, -dt * 46, dt * 46);
+            }
+            if (Math.abs(target - pos) < 0.002 && !drag?.moved) pos = target;
             layout();
-            if (drag || Math.abs(target - pos) > 0.002) raf = requestAnimationFrame(frame);
-            else { pos = target; layout(); last = 0; }
+            const following = follow(1 - Math.exp(-dt * 9));
+            if (drag?.moved || pos !== target || following) raf = requestAnimationFrame(frame); else last = 0;
         }
-        const kick = () => { if (!raf && on) raf = requestAnimationFrame(frame); };
-        const go = (i) => { target = Math.max(0, Math.min(items.length - 1, Math.round(i))); kick(); };
-        function build() {
-            items = plRows.filter((c) => !c.parentElement.hidden).map((c) => c._track);
-            scrub.max = String(Math.max(0, items.length - 1));
-            target = Math.max(0, Math.min(items.length - 1, target));
-            pos = Math.max(0, Math.min(Math.max(0, items.length - 1), pos));
-            center = -1;
-            for (const b of slots) b._i = -1;
-            layout();
-        }
+        const kick = () => { if (!raf && items.length) raf = requestAnimationFrame(frame); };
+        const go = (i) => { touched = true; target = clamp(Math.round(i), 0, Math.max(0, items.length - 1)); kick(); };
+        const playFront = () => { const t = items[clamp(Math.round(pos), 0, items.length - 1)]; if (!t) return; if (t === current && !audio.paused) toggle(); else playTrack(t); };
+
         // drag (with a fling) and click; the pointer is only captured once it really drags
-        box.addEventListener('pointerdown', (e) => {
-            if (e.button !== 0 || e.target === scrub) return;
+        host.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
             drag = { x: e.clientX, from: pos, v: 0, t: performance.now(), moved: false, id: e.pointerId, last: pos };
-            kick();
         });
-        box.addEventListener('pointermove', (e) => {
+        host.addEventListener('pointermove', (e) => {
             if (!drag || e.pointerId !== drag.id) return;
             const dx = e.clientX - drag.x;
-            if (!drag.moved && Math.abs(dx) > 5) { drag.moved = true; box.setPointerCapture(e.pointerId); box.classList.add('is-dragging'); }
+            if (!drag.moved && Math.abs(dx) > 5) { drag.moved = touched = true; host.setPointerCapture(e.pointerId); host.classList.add('is-dragging'); kick(); }
             if (!drag.moved) return;
-            const np = Math.max(-0.45, Math.min(items.length - 0.55, drag.from - dx / (coverPx() * 0.42)));
-            const now = performance.now();
+            const np = clamp(drag.from - dx / (size * 0.13), -0.3, items.length - 0.7), now = performance.now();
             drag.v = ((np - drag.last) / Math.max(1, now - drag.t)) * 1000;
             drag.t = now; drag.last = np;
-            pos = np;
+            pos = target = np;
         });
         const end = (e) => {
             if (!drag || e.pointerId !== drag.id) return;
             const d = drag;
             drag = null;
-            box.classList.remove('is-dragging');
-            if (d.moved) { go(pos + Math.max(-6, Math.min(6, d.v * 0.16))); return; }
-            const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.wall-item');
-            if (!hit || hit._i < 0) { kick(); return; }
-            if (Math.abs(hit._i - pos) < 0.5) playTrack(items[hit._i]); else go(hit._i);
+            host.classList.remove('is-dragging');
+            if (d.moved) { go(pos + clamp(d.v * 0.25, -14, 14)); return; }
+            if (e.type === 'pointercancel') return;
+            const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.sleeve, .box-card');
+            const s = slots.find((x) => x.b === hit);
+            if (hit === card || (s && s.i === front)) playFront(); else if (s && s.i >= 0) go(s.i);
         };
-        box.addEventListener('pointerup', end);
-        box.addEventListener('pointercancel', (e) => { if (drag && e.pointerId === drag.id) { drag = null; box.classList.remove('is-dragging'); go(pos); } });
-        // a sideways swipe on a trackpad moves it; the page still scrolls up and down
-        box.addEventListener('wheel', (e) => {
+        host.addEventListener('pointerup', end);
+        host.addEventListener('pointercancel', end);
+        // a sideways swipe on a trackpad flips; the page still scrolls up and down
+        host.addEventListener('wheel', (e) => {
             if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
             e.preventDefault();
             wheel += e.deltaX;
-            if (Math.abs(wheel) > 40) { go(target + Math.sign(wheel)); wheel = 0; }
+            if (Math.abs(wheel) > 26) { go(target + Math.sign(wheel) * Math.min(4, Math.floor(Math.abs(wheel) / 26))); wheel = 0; }
         }, { passive: false });
-        box.addEventListener('keydown', (e) => {
-            if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); go(target + (e.key === 'ArrowRight' ? 1 : -1)); }
-            else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); go(e.key === 'Home' ? 0 : items.length - 1); }
-            else if (e.key === 'Enter' && items[Math.round(pos)]) { e.preventDefault(); playTrack(items[Math.round(pos)]); }
+        host.addEventListener('keydown', (e) => {
+            const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 10, PageDown: -10 }[e.key];
+            if (by) go(target + by);
+            else if (e.key === 'Home' || e.key === 'End') go(e.key === 'Home' ? 0 : items.length - 1);
+            else if (e.key === 'Enter') playFront();
+            else return;
+            e.preventDefault();
         });
-        scrub.addEventListener('input', () => go(+scrub.value));
-        addEventListener('resize', () => { if (on) layout(); });
+        // the mouse on a line of the index: after a moment, the crate flips there
+        let hover = 0;
+        plList.addEventListener('pointerover', (e) => {
+            const row = e.target.closest('.track');
+            if (e.pointerType !== 'mouse' || !row) return;
+            clearTimeout(hover);
+            hover = setTimeout(() => go(items.indexOf(row._track)), 90);
+        }, { passive: true });
+        index.addEventListener('pointerenter', (e) => { overIndex = e.pointerType === 'mouse'; });
+        index.addEventListener('pointerleave', () => { overIndex = false; clearTimeout(hover); });
+
+        measure();
+        if ('ResizeObserver' in window) new ResizeObserver(() => { measure(); layout(); }).observe(host);
         return {
-            show(yes) {
-                on = yes;
-                box.hidden = !yes;
-                main.classList.toggle('is-wall', yes);
-                if (!yes) return;
-                build();
-                // start at the song that's on
+            show(t) { const i = items.indexOf(t); if (i >= 0) go(i); },
+            fill(first) {
+                items = plRows.filter((r) => !r.parentElement.hidden).map((r) => r._track);
+                host.setAttribute('aria-valuemax', String(Math.max(1, items.length)));
+                front = -1;
+                slots.forEach((s) => { s.i = -1; s.t = null; s.b.style.visibility = 'hidden'; });
                 const at = items.indexOf(current);
-                if (at >= 0) { target = at; pos = Math.max(0, at - 3); }
-                kick();
-            },
-            refresh() { if (on) { build(); kick(); } },
-            mark() {
-                if (!on) return;
+                if (first !== true) go(at < 0 ? 0 : at);
+                pos = clamp(pos, Math.max(0, target - 8), Math.min(Math.max(0, items.length - 1), target + 8));
                 layout();
-                const at = items.indexOf(current);
-                if (at >= 0 && Math.abs(at - target) > 0) go(at);
+            },
+            // another song is on: its sleeve is marked, and comes to the front
+            mark() {
+                slots.forEach((s) => { if (s.t) s.b.classList.toggle('is-current', s.t === current); });
+                if (drag || overIndex) return;
+                const i = items.indexOf(current);
+                if (i < 0) return;
+                if (touched) go(i); else { this.scroll(way.now); if (front < 0) { pos = target; layout(); } }
+            },
+            // not touched yet: flipped by the scrolling
+            scroll({ px }) {
+                if (touched || !items.length) return;
+                const i = Math.max(0, items.indexOf(current)), p = reduceMotion.matches ? 1 : smooth((px - way.now.crate) / Math.max(1, innerHeight * 0.7));
+                target = clamp(i - 15 * (1 - p), 0, items.length - 1);
+                kick();
             },
         };
     })();
-    $('#plFilter').addEventListener('input', () => wall.refresh());
-
-    // grid or wall: the choice is kept
-    function setView(v, save = true) {
-        $$('.vp').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.view === v)));
-        wall.show(v === 'wall');
-        if (save) store.set('stole:view', v);
-    }
-    $$('.vp').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
-    setView(store.get('stole:view') === 'wall' ? 'wall' : 'grid', false);
+    box.fill(true);
 
     // ---- the turntable ---------------------------------------------------------------
     // turntable.js is the 3D record player (three.js, bundled). Without WebGL, or if it fails
@@ -719,30 +718,25 @@
         .then(() => new Promise((ok) => (window.requestIdleCallback ? requestIdleCallback(ok, { timeout: 900 }) : setTimeout(ok, 200))))
         .then(() => import('./turntable.js'));
 
-    // the little equalizer at the top left: the music while it plays, the name in characters when it doesn't
-    // the backdrop is loaded only for a theme that has one, and kept once it is
-    const wantBackdrop = (t) => {
-        if (backdrop || !['aurora', 'chrome', 'holo'].includes(t)) return;
-        backdrop = { theme() {}, scroll() {} };  // a stand-in until the module is here
-        import('./bg.js').then(({ createBackdrop }) => {
-            backdrop = createBackdrop({ audio: termAudio, reduceMotion });
-            backdrop.theme(root.dataset.theme);
-            backdrop.scroll(way.now);
-        }).catch(() => { backdrop = null; });
-    };
-    const wantWorld = (t) => {
-        if (world || t !== 'cyber') return;
-        world = { theme() {}, scroll() {} };
-        import('./cyber.js').then(({ createCyber }) => {
-            world = createCyber({ audio: termAudio, reduceMotion });
-            world.scroll(way.now);
-            world.theme(root.dataset.theme);
-        }).catch(() => { world = null; });
-    };
-    wantBackdrop(root.dataset.theme);
-    wantWorld(root.dataset.theme);
-    new MutationObserver(() => { wantBackdrop(root.dataset.theme); wantWorld(root.dataset.theme); }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    // the world behind the page: its module is loaded for the first theme that needs it, and kept
+    let worldJob = null, backdropJob = null;
+    function prepareWorld(t) {
+        if (t === 'cyber') {
+            worldJob ||= import('./cyber.js').then(({ createCyber }) => {
+                world = createCyber({ audio: termAudio, reduceMotion });
+                world.scroll(way.now);
+            }).catch((err) => { console.warn('cyber unavailable:', err); });
+            return worldJob;
+        }
+        backdropJob ||= import('./bg.js').then(({ createBackdrop }) => {
+            backdrop = createBackdrop({ audio: termAudio, reduceMotion });  // null without WebGL: the page keeps its plain colour
+            backdrop?.scroll(way.now);
+        }).catch((err) => { console.warn('backdrop unavailable:', err); });
+        return backdropJob.then(() => backdrop?.prepare(t));
+    }
+    prepareWorld(root.dataset.theme).then(() => { backdrop?.theme(root.dataset.theme); world?.theme(root.dataset.theme); });
 
+    // the little equalizer at the top left: the music while it plays, the name in characters when it doesn't
     import('./mini-eq.js')
         .then(({ createMiniEq }) => { miniEq = createMiniEq($('#miniEq'), { reduceMotion, audio: termAudio }); })
         .catch(() => {});
@@ -777,12 +771,13 @@
     // scrolling, so a scroll never has to wait for the layout.
 
     const way = (() => {
-        const now = { dive: 0, rise: 0, px: 0 };
+        const now = { dive: 0, rise: 0, px: 0, crate: 0 };  // crate: where the crate begins to come up the screen
         const listeners = new Set();
         let crateTop = 1, end = 1, vh = innerHeight, queued = false;
         function measure() {
             vh = innerHeight;
             crateTop = $('.crate').getBoundingClientRect().top + scrollY;
+            now.crate = $('#box').getBoundingClientRect().top + scrollY - vh;
             end = Math.max(1, root.scrollHeight - vh);
             measureStage();
             update();
@@ -907,14 +902,13 @@
     }
 
     measureStage();
-    way.on((at) => { world?.scroll(at); backdrop?.scroll(at); });
+    way.on((at) => { world?.scroll(at); backdrop?.scroll(at); box.scroll(at); });
 
-    // ---- the terminal beside the playlist ------------------------------------------------------
-    // When it first comes into view, ./helix types itself out and runs. A click on the screen (or
-    // Enter / Space on it) stops what's running, types the next program's command and runs that:
-    // a DNA helix, a fire lily, a visualizer of the song that's playing, the stole.cc mark in 3D.
-    // The programs are in term/; each is loaded the first time it runs. The status line below says
-    // what it's doing.
+    // ---- the terminal ----------------------------------------------------------------------------
+    // When it first comes into view, ./stole.cc types itself out and runs. A tab, or a click on the
+    // screen (or Enter on it), stops what's running, types the other one's command and runs that.
+    // The programs in characters are 3D scenes from term/gpu.js; the visualizers of the song that's
+    // playing come from term/engine.js. Each is loaded the first time it runs.
 
     let termEqualizer = null;  // the E key: the equalizer, full screen (set up below)
     let termFocus = null;      // the / key: the terminal's prompt (set up below)
@@ -961,25 +955,61 @@
         }
         const next = () => switchTo((index + 1) % programs.length);
 
+        // both kinds of program on the one screen: the characters need WebGL2; without it there's the
+        // old visualizer in characters instead
+        async function makeEngine() {
+            const [gpu, lines] = await Promise.all([import('./term/gpu.js'), import('./term/engine.js')]);
+            const options = (mine) => ({
+                reduceMotion,
+                background: getComputedStyle(term).getPropertyValue('--t-bg').trim(),
+                onClick: () => next().catch(() => { termState.textContent = 'command not found'; }),
+                // the status line stays quiet: no words for what it's doing, no frame rate
+                onStatus({ cols, rows }) { if (on() === mine()) termTitle.textContent = `stole.cc — ${cols}×${rows}`; },
+            });
+            let art = null, smooth = null, current = null;
+            const on = () => current;
+            art = gpu.createScreen(screen, options(() => art));
+            programs = [...(art ? gpu.ART : []), ...lines.PROGRAMS.filter((p) => !art || p.name !== 'viz')];
+            return {
+                run(name) {
+                    const isArt = !!art && gpu.isArt(name);
+                    if (!isArt && !smooth) { smooth = lines.createTerm(screen, options(() => smooth)); smooth.setAudio(termAudio); }
+                    (isArt ? smooth : art)?.stop();
+                    current = isArt ? art : smooth;
+                    return current.run(name);
+                },
+                stop() { current?.stop(); },
+                preload(name) { if (art && gpu.isArt(name)) art.preload(name); },
+                setAudio(a) { art?.setAudio(a); smooth?.setAudio(a); },
+            };
+        }
+        // the tabs over the screen
+        const short = (p) => ({ stole: 'stole.cc', ph1lv: '@ph1lv', viz: 'ascii' }[p.name] || p.name);
+        function buildTabs() {
+            const row = $('#termTabs');
+            let viz = false;
+            programs.forEach((p, i) => {
+                const b = el('button', `term-tab${p.viz && !viz ? ' is-first-viz' : ''}`, short(p));
+                viz ||= !!p.viz;
+                b.type = 'button';
+                b.dataset.i = i;
+                b.addEventListener('click', () => { if (i !== index) switchTo(i).catch(() => {}); });
+                row.appendChild(b);
+            });
+            markNav();
+        }
+
         // the first time: load the engine and run the first program (or the one asked for)
         const boot = async (first) => {
             term.classList.add('is-run');
             try {
-                const [mod] = await Promise.all([import('./term/engine.js'), wait(first ? 0 : 1100)]);
-                programs = mod.PROGRAMS;
+                const [made] = await Promise.all([makeEngine(), wait(first ? 0 : 1300)]);
+                buildTabs();
                 if (first) {
                     index = Math.max(0, programs.findIndex((p) => p.name === first));
                     if (index) { type(programs[index].cmd, 380); await wait(520); }
                 }
-                engine = mod.createTerm(screen, {
-                    reduceMotion,
-                    background: getComputedStyle(term).getPropertyValue('--t-bg').trim(),
-                    onClick: () => next().catch(() => { termState.textContent = 'command not found'; }),
-                    onStatus({ cols, rows }) {
-                        // the status line stays quiet: no words for what it's doing, no frame rate
-                        termTitle.textContent = `terminal — ${cols}×${rows}`;
-                    },
-                });
+                engine = made;
                 engine.setAudio(termAudio);
                 termAudio.sink = engine;
                 term.classList.add('is-live');
@@ -991,7 +1021,7 @@
             }
         };
         // ---- the window's buttons: green makes it big, yellow small again, red slides it away ----
-        const crateBody = term.closest('.crate-body'), backdrop = $('#termBackdrop'), reopen = $('#termOpen');
+        const room = term.closest('.console'), backdrop = $('#termBackdrop'), reopen = $('#termOpen');
         const EASE = 'cubic-bezier(.22, 1, .36, 1)';
         let big = false;
         // FLIP: from where it was to where it is now, as a transform that runs back to nothing
@@ -1070,38 +1100,22 @@
             if (animate) flipFrom(term, from);
             return true;
         }
-        // the playlist's covers glide to where they are after the grid changes
-        const glideCovers = (change) => {
-            const items = $$('#plList > li').filter((li) => { const r = li.getBoundingClientRect(); return r.bottom > -200 && r.top < innerHeight + 200; });
-            const before = new Map(items.map((li) => [li, li.getBoundingClientRect()]));
-            change();
-            if (reduceMotion.matches) return;
-            for (const [li, a] of before) {
-                const b = li.getBoundingClientRect();
-                if (Math.abs(a.left - b.left) < 1 && Math.abs(a.top - b.top) < 1 && Math.abs(a.width - b.width) < 1) continue;
-                li.animate([
-                    { transformOrigin: 'top left', transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width})` },
-                    { transformOrigin: 'top left', transform: 'none' },
-                ], { duration: 560, easing: EASE });
-            }
-        };
         async function closeTerm() {
-            if (crateBody.classList.contains('is-term-closed') || term.classList.contains('is-away')) return;
+            if (room.classList.contains('is-term-closed') || term.classList.contains('is-away')) return;
             unzoom(false);
             term.classList.add('is-away');
-            await wait(380);
-            glideCovers(() => crateBody.classList.add('is-term-closed'));
+            await wait(420);
+            room.classList.add('is-term-closed');
+            term.classList.remove('is-away');
             reopen.hidden = false;
             store.set('stole:term', 'closed');
         }
         function openTerm() {
-            if (!crateBody.classList.contains('is-term-closed')) return;
-            term.classList.add('is-away');
-            glideCovers(() => crateBody.classList.remove('is-term-closed'));
+            if (!room.classList.contains('is-term-closed')) return;
+            room.classList.remove('is-term-closed');
             reopen.hidden = true;
             store.set('stole:term', 'open');
-            // in from the right, once the grid has made room
-            requestAnimationFrame(() => requestAnimationFrame(() => term.classList.remove('is-away')));
+            if (!reduceMotion.matches) term.animate([{ opacity: 0, transform: 'perspective(1400px) translateZ(-300px) rotateX(40deg)' }, { opacity: 1, transform: 'none' }], { duration: 600, easing: EASE });
         }
         $('#termZoom').addEventListener('click', zoom);
         $('#termMin').addEventListener('click', () => {
@@ -1115,7 +1129,7 @@
         addEventListener('keydown', (e) => { if (e.key === 'Escape' && big) unzoom(); });
         addEventListener('resize', () => { if (big) placeBig(); });
         if (store.get('stole:term') === 'closed') {
-            crateBody.classList.add('is-term-closed');
+            room.classList.add('is-term-closed');
             reopen.hidden = false;
         }
 
@@ -1135,12 +1149,24 @@
                 b.type = 'button';
                 b.className = 'tn-item';
                 b.dataset.i = i;
-                b.textContent = p.viz ? (p.name === 'viz' ? 'ascii' : p.name) : p.cmd.replace(/^\.\//, '').split(' ')[0];
+                b.textContent = short(p);
                 b.addEventListener('click', () => switchTo(i).catch(() => {}));
                 list.appendChild(b);
             });
         }
         function markNav() {
+            const pal = termAudio.palette;
+            if (pal) {
+                const css = (c) => `rgb(${c.map(Math.round).join(',')})`;
+                for (const e of [nav, term]) { e.style.setProperty('--tn-a', css(pal.low)); e.style.setProperty('--tn-b', css(pal.high)); }
+            }
+            const tabs = $('#termTabs');
+            for (const b of tabs.children) {
+                const cur = +b.dataset.i === index;
+                b.setAttribute('aria-current', String(cur));
+                // the row slides so the tab that's on is in sight (only the row: the page stays put)
+                if (cur) tabs.scrollTo({ left: b.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - b.offsetWidth) / 2, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+            }
             const items = $$('#tnList .tn-item');
             if (!items.length) return;
             let on = null;
@@ -1151,12 +1177,6 @@
                 thumb.style.height = `${on.offsetHeight}px`;
             }
             if (on && nav.classList.contains('is-row')) on.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
-            const pal = termAudio.palette;
-            if (pal) {
-                const css = (c) => `rgb(${c.map(Math.round).join(',')})`;
-                nav.style.setProperty('--tn-a', css(pal.low));
-                nav.style.setProperty('--tn-b', css(pal.high));
-            }
         }
 
         // ---- the player beside the big window: on the cover's colours, moving with the music ----
@@ -1239,7 +1259,7 @@
 
         // ---- E: the equalizer in the big window; E again (while it's showing) the next kind of it ----
         termEqualizer = () => {
-            if (crateBody.classList.contains('is-term-closed')) openTerm();
+            if (room.classList.contains('is-term-closed')) openTerm();
             const showing = big && programs[index]?.viz && engine && !busy;
             if (!big) zoom();
             (async () => {
@@ -1298,7 +1318,7 @@
         // the prompt line takes the click; the screen above still switches programs
         $('.term-status').addEventListener('pointerdown', (e) => { if (e.target !== input) { e.preventDefault(); input.focus(); } });
         termFocus = () => {
-            if (crateBody.classList.contains('is-term-closed')) openTerm();
+            if (room.classList.contains('is-term-closed')) openTerm();
             term.scrollIntoView({ block: 'nearest', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
             input.focus({ preventScroll: true });
             booting ||= boot();
@@ -1306,9 +1326,10 @@
 
         const progByName = (name) => {
             name = name.replace(/^\.\//, '').toLowerCase();
-            const alias = { 'make-it-rain': 'rain', money: 'rain', stole: 'logo', '3d': 'logo', fire: 'dragon', snake: 'ouroboros', dna: 'helix', ascii: 'viz', eq: 'viz', equalizer: 'viz' };
+            const alias = { 'stole.cc': 'stole', logo: 'stole', banner: 'stole', heist: 'stole', '@ph1lv': 'ph1lv', phil: 'ph1lv', 'make-it-rain': 'rain', money: 'rain', fire: 'dragon', snake: 'ouroboros', dna: 'helix', moon: 'sea', whale: 'sea', hole: 'blackhole', jellyfish: 'sea', flower: 'lily', eq: 'terrain', equalizer: 'terrain' };
             name = alias[name] || name;
-            return programs.findIndex((p) => p.name === name);
+            const i = programs.findIndex((p) => p.name === name);
+            return i < 0 && name === 'viz' ? programs.findIndex((p) => p.name === 'tunnel') : i;
         };
         async function runProgram(name) {
             if (!engine) await (booting ||= boot(name));
@@ -1328,7 +1349,7 @@
         const since = (ms) => { const m = Math.floor(ms / 60000); return m < 1 ? 'less than a minute' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 
         const HELP = [
-            ['help', 'this list'], ['ls', 'what is here'], ['dragon · rain …', 'run a program'], ['viz <kind>', 'terrain, ring, waves …'],
+            ['help', 'this list'], ['ls', 'what is here'], ['dragon · sea …', 'run a program'], ['viz <kind>', 'tunnel, terrain, ring …'],
             ['play <words>', 'play a song'], ['pause · next · prev', 'the player'], ['vol <0-100>', 'the volume'], ['np', 'what plays here'],
             ['listening', 'what Philipp hears now'], ['top', 'his most played lately'], ['last <song>', 'when he last played it'], ['theme <name>', 'switch the look'], ['cat <file>', 'read a file'],
             ['open <where>', 'telegram, email …'], ['neofetch', 'this machine'], ['keys', 'the keyboard shortcuts'], ['big · small · exit', 'the window'],
@@ -1341,16 +1362,16 @@
                 print('↑↓ history · Tab completes · / comes here', 'dim');
             },
             ls() {
-                const names = programs.length ? programs.filter((p) => !p.viz || p.name === 'viz').map((p) => p.cmd.split(' ')[0].replace('./', '')) : ['helix', 'lily', 'dragon', 'ouroboros', 'make-it-rain', 'viz', 'stole'];
+                const names = programs.length ? programs.filter((p) => !p.viz).map((p) => p.cmd.split(' ')[0].replace('./', '')) : ['stole.cc', 'ph1lv', 'dragon'];
                 print([...names.map((n) => [`${n}*  `, 'ok']), ['viz/  ', 'acc'], 'about.txt  contact.txt  playlist.m3u']);
             },
             async run(args) { if (!args[0]) { print('run what? try: run dragon', 'dim'); return; } if (!(await runProgram(args[0]))) print(`run: ${args[0]}: no such program`, 'err'); },
             async viz(args) {
-                const kinds = ['terrain', 'ring', 'waves', 'orb', 'bars'];
-                const k = (args[0] || '').replace(/^--/, '');
-                if (k && !kinds.includes(k) && k !== 'ascii') { print(`viz: ${k}? try ${kinds.join(', ')}, ascii`, 'err'); return; }
-                await runProgram(k && k !== 'ascii' ? k : 'viz');
-                print(['▶ ', ['viz', 'acc'], k ? ` --${k}` : ' --ascii', '  (E in the big window goes through them)'], 'dim');
+                const kinds = ['tunnel', 'terrain', 'ring', 'waves', 'orb', 'bars'];
+                const k = (args[0] || '').replace(/^--/, '') || 'tunnel';
+                if (!kinds.includes(k)) { print(`viz: ${k}? try ${kinds.join(', ')}`, 'err'); return; }
+                await runProgram(k === 'tunnel' ? 'viz' : k);
+                print(['▶ ', ['viz', 'acc'], ` --${k}`, '  (E in the big window goes through them)'], 'dim');
             },
             cat(args) {
                 const f = args[0];
@@ -1486,7 +1507,7 @@
             const c = cmd.toLowerCase();
             try {
                 if (COMMANDS[c]) await COMMANDS[c](args);
-                else if (c.startsWith('./') || progByName(c) >= 0 || (!programs.length && ['helix', 'lily', 'dragon', 'ouroboros', 'rain', 'make-it-rain', 'viz', 'stole', 'logo', 'terrain', 'ring', 'waves', 'orb', 'bars'].includes(c.replace('./', '')))) {
+                else if (c.startsWith('./') || progByName(c) >= 0 || (!programs.length && /^(stole(\.cc)?|@?ph1lv|heart|dragon|cat|blackhole|ouroboros|lily|rain|make-it-rain|helix|sea|tunnel|terrain|ring|waves|orb|bars)$/.test(c))) {
                     if (!(await runProgram(c))) print(`zsh: no such file or directory: ${cmd}`, 'err');
                 } else if (FILES[c]) print(`zsh: permission denied: ${cmd} · try cat ${cmd}`, 'err');
                 else print(`zsh: command not found: ${cmd} · help lists what there is`, 'err');
@@ -1600,7 +1621,7 @@
             if (!row) return;
             row.querySelector('[data-copy]')?.click();
             row.classList.add('is-hit');
-            setTimeout(() => row.classList.remove('is-hit'), 700);
+            setTimeout(() => row.classList.remove('is-hit'), 170);
         } else if (key === 'n' && !typing) {
             nextTrack();
         } else if (key === 'p' && !typing) {
@@ -1838,31 +1859,58 @@
         return d === 1 ? 'yesterday' : `${d} days ago`;
     }
 
-    // a song row: cover, title, artist, and something on the right (plays, or when)
-    function songRow(item, meta, sub = item.artist) {
-        const li = el('li', `row${item.now ? ' is-now' : ''}`);
-        const art = el('span', 'row-art');
-        const main = el('a', 'row-main');
+    // a cover as a thermal printer would do it: only dots and no dots, the brightness in how many
+    // (Atkinson's way of passing on what's left over). In grey if the picture can't be read.
+    function thermal(host, src) {
+        const im = new Image();
+        im.crossOrigin = 'anonymous';
+        im.onload = () => {
+            try {
+                const n = 100, c = el('canvas');
+                c.width = c.height = n;
+                const x = c.getContext('2d', { willReadFrequently: true });
+                x.drawImage(im, 0, 0, n, n);
+                const d = x.getImageData(0, 0, n, n), g = new Float32Array(n * n);
+                let lo = 255, hi = 0;
+                for (let i = 0; i < g.length; i++) { g[i] = d.data[i * 4] * 0.3 + d.data[i * 4 + 1] * 0.59 + d.data[i * 4 + 2] * 0.11; lo = Math.min(lo, g[i]); hi = Math.max(hi, g[i]); }
+                for (let i = 0; i < g.length; i++) g[i] = 24 + ((g[i] - lo) / Math.max(40, hi - lo)) * 250;
+                for (let i = 0; i < g.length; i++) {
+                    const on = g[i] < 128, left = (g[i] - (on ? 0 : 255)) / 8, col = i % n;
+                    d.data[i * 4] = 35; d.data[i * 4 + 1] = 34; d.data[i * 4 + 2] = 40; d.data[i * 4 + 3] = on ? 255 : 0;
+                    if (col < n - 1) { g[i + 1] += left; g[i + n + 1] += left; }
+                    if (col < n - 2) g[i + 2] += left;
+                    if (col > 0) g[i + n - 1] += left;
+                    g[i + n] += left; g[i + 2 * n] += left;
+                }
+                x.putImageData(d, 0, 0);
+                host.replaceChildren(c);
+            } catch { host.replaceChildren(im); }
+        };
+        im.onerror = () => {
+            if (!im.crossOrigin) return;
+            const plain = el('img');  // not allowed to read it: as it is, in grey
+            plain.alt = '';
+            plain.src = src;
+            plain.addEventListener('error', () => plain.remove());
+            host.replaceChildren(plain);
+        };
+        im.alt = '';
+        im.src = src;
+    }
+
+    // a line on the receipt: cover, name, what's under it, and when
+    function receiptRow({ kind = 'song', name, sub, href, song, at, now }) {
+        const li = el('li', `row is-${kind}${now ? ' is-now' : ''}`), art = el('span', 'row-art'), main = el('a', 'row-main'), when = el('span', 'row-meta', now ? 'NOW' : ago(at));
         main.target = '_blank';
         main.rel = 'noopener';
-        main.href = `https://music.apple.com/de/search?term=${encodeURIComponent(`${item.artist} ${item.title}`)}`;
-        main.append(el('span', 'row-title', item.title), el('span', 'row-sub', sub));
-        const m = el('span', 'row-meta');
-        if (item.now) m.innerHTML = '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Now';
-        else m.textContent = meta;
-        if (item.at) m.dataset.at = item.at;
-        li.append(art, main, m);
-        lookUp(item).then((hit) => {
-            const src = hit.art || item.img;
-            if (src) {
-                const img = el('img');
-                img.alt = '';
-                img.decoding = 'async';
-                img.src = src;
-                img.addEventListener('error', () => img.remove());
-                art.appendChild(img);
-            }
-            if (hit.url) main.href = hit.url;
+        main.href = href || `https://music.apple.com/de/search?term=${encodeURIComponent(kind === 'artist' ? name : `${song.artist} ${name}`)}`;
+        main.append(el('span', 'row-title', name), el('span', 'row-sub', sub));
+        if (at && !now) when.dataset.at = at;
+        li.append(art, main, when);
+        lookUp(song).then((hit) => {
+            const src = hit.art || song.img;
+            if (src) thermal(art, src);
+            if (hit.url && kind === 'song') main.href = hit.url;
         });
         return li;
     }
@@ -1997,9 +2045,10 @@
     // Last.fm wants Pro even for the recent tracks now, so the helper on the Mac writes what was
     // played next to the Discord status (see History in helper/main.swift): "recent", the newest
     // plays, and "hist" with "hist0…", the newest 1,200 songs with when each last played. The list
-    // shows the newest; the search finds songs, artists and albums, and when they last played.
+    // shows the newest on a receipt; the search finds songs, artists and albums, and when they last
+    // played, and prints another one.
 
-    const playedEl = $('#played'), playedList = $('#playedList'), playedResults = $('#playedResults');
+    const playedEl = $('#played'), printer = $('#printer'), paper = $('#paper');
     const playedQ = $('#playedQ'), playedCount = $('#playedCount');
     const playedKey = (o) => `${fold(o.title)}\u001f${fold(o.artist)}\u001f${fold(o.album)}`;
     let recentPlays = [], indexSongs = [], playedSongs = [];
@@ -2048,17 +2097,83 @@
         nowPlayingKey = fromHelper?.now ? songKey(fromHelper.title, fromHelper.artist) : '';
         renderPlayedInfo();
         playedEl.hidden = !playedSongs.length && !fromHelper?.now;
-        playedCount.textContent = indexSongs.length ? `${playedSongs.length.toLocaleString('en')} songs` : '';
+        playedCount.textContent = indexSongs.length ? `It remembers the last ${playedSongs.length.toLocaleString('en')} songs.` : '';
+        if (playedQ.value.trim()) return;  // a search is lying there: it stays
         renderPlayedList();
-        if (playedQ.value.trim()) renderPlayedSearch();
     }
     function notePlay(title, artist, at) {
         const key = songKey(title, artist);
         if (at > (lastPlayed.get(key) || 0)) lastPlayed.set(key, at);
     }
 
+    const receiptDate = new Intl.DateTimeFormat('en-GB', { timeZone: CONFIG.timeZone, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const dashes = (double) => el('hr', `rc-line${double ? ' is-double' : ''}`);
+    const sum = (a, b, total) => { const p = el('div', `rc-sum${total ? ' is-total' : ''}`); p.append(el('span', '', a), el('span', '', b)); return p; };
+    // the bars at the foot: as wide as the digits of the moment say, the same for the same receipt
+    function bars(n) {
+        const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+        let x = 0, seed = Math.floor(n / 1000) % 2147483647 || 1;
+        const add = (w) => { const r = document.createElementNS(NS, 'rect'); r.setAttribute('x', x); r.setAttribute('width', w); r.setAttribute('height', 10); svg.append(r); };
+        const step = (w, ink) => { if (ink) add(w); x += w; };
+        [1, 1, 1].forEach((w, i) => step(w, i % 2 === 0));
+        for (let i = 0; i < 56; i++) { seed = (seed * 48271) % 2147483647; step(1 + (seed % 3), i % 2 === 1); }
+        step(1, false); step(1, true); step(1, false); step(1, true);
+        svg.setAttribute('viewBox', `0 0 ${x} 10`);
+        svg.setAttribute('preserveAspectRatio', 'none');
+        svg.setAttribute('class', 'rc-bars');
+        svg.setAttribute('aria-hidden', 'true');
+        return svg;
+    }
+    // puts a receipt together: what it is, its parts ([heading, lines]), what comes under them
+    function receipt(what, parts, under, at) {
+        const head = el('div', 'rc-head'), foot = el('div', 'rc-foot');
+        head.append(el('span', 'rc-logo', 'stole.cc'), el('span', '', what), el('span', 'rc-date', `${receiptDate.format(new Date()).replace(',', ' ')}  Frankfurt`));
+        foot.append(bars(at), el('span', '', 'Thank you for listening'));
+        const body = parts.flatMap(([title, rows]) => {
+            const ol = el('ol', 'rows');
+            ol.append(...rows);
+            return title ? [el('h3', '', title), ol] : [ol];
+        });
+        return [head, dashes(), ...body, ...under, foot];
+    }
+    // the paper comes out line by line; what lay there before is torn off first
+    let printed = false;
+    const inSight = new Promise((ok) => {
+        if (!('IntersectionObserver' in window)) { ok(); return; }
+        const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) { io.disconnect(); ok(); } }, { rootMargin: '0px 0px -22% 0px' });
+        io.observe(printer);  // all of it: whoever jumps to the end of the page is past the slot already
+    });
+    function printOut(parts, again) {
+        const still = reduceMotion.matches || !paper.animate;
+        if (again && printed && !still) {
+            const old = paper.cloneNode(true), from = [...paper.querySelectorAll('canvas')];
+            old.removeAttribute('id');
+            old.setAttribute('aria-hidden', 'true');
+            old.inert = true;
+            old.querySelectorAll('canvas').forEach((c, i) => c.getContext('2d').drawImage(from[i], 0, 0));
+            old.style.cssText = 'position:absolute;z-index:1;left:0;right:0;top:49px;pointer-events:none';
+            printer.append(old);
+            old.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(24px, 60px) rotate(5deg)', opacity: 1, offset: 0.35 }, { transform: 'translate(90px, 420px) rotate(16deg)', opacity: 0 }], { duration: 620, easing: 'cubic-bezier(.4, 0, .8, .6)' }).onfinish = () => old.remove();
+        }
+        paper.replaceChildren(...parts);
+        if (still) { printed = true; return; }
+        if (printed && !again) return;  // it only changed a little: no need to print it all again
+        const feed = () => {
+            const lines = Math.max(8, Math.round(paper.offsetHeight / 21));
+            printed = true;
+            paper.style.visibility = '';
+            printer.classList.add('is-printing');
+            paper.getAnimations().forEach((a) => a.cancel());
+            const run = paper.animate([{ transform: 'translateY(-100%)' }, { transform: 'none' }], { duration: Math.min(2300, lines * 52), easing: `steps(${lines}, end)` });
+            run.onfinish = run.oncancel = () => printer.classList.remove('is-printing');
+        };
+        if (again) { feed(); return; }
+        paper.style.visibility = 'hidden';
+        inSight.then(() => { if (!printed) feed(); });
+    }
+
     // the newest eight: what plays now first, then the plays (a song played twice in a row once)
-    function renderPlayedList() {
+    function renderPlayedList(again = false) {
         const list = [];
         if (fromHelper?.now) list.push({ title: fromHelper.title, artist: fromHelper.artist, now: true });
         const source = recentPlays.length ? recentPlays : playedSongs;
@@ -2069,47 +2184,20 @@
             list.push(p);
         }
         const sig = JSON.stringify(list.map((i) => [i.title, i.artist, i.at, i.now]));
-        if (sig === playedSig) { tickPlayed(); return; }
+        if (sig === playedSig && !again) { tickPlayed(); return; }
         playedSig = sig;
-        playedList.textContent = '';
-        list.forEach((t, i) => { const li = songRow(t, ''); li.style.setProperty('--i', i); playedList.appendChild(li); });
-        tickPlayed();
+        const rows = list.map((t) => receiptRow({ name: t.title, sub: t.artist, song: t, at: t.at, now: t.now }));
+        printOut(receipt('Played on my Mac', [['', rows]], [dashes(), sum(`${list.length} ${list.length === 1 ? 'song' : 'songs'}`, '$0.00'), sum('Total', '$0.00', true), dashes(true)], list[0]?.at || Date.now()), again);
     }
     function tickPlayed() {
-        $$('#played .row-meta[data-at]').forEach((m) => { m.textContent = ago(+m.dataset.at); });
+        $$('.row-meta[data-at]', paper).forEach((m) => { m.textContent = ago(+m.dataset.at); });
     }
     setInterval(tickPlayed, 30000);
 
-    // ---- the search: songs, artists, albums, each with when it last played ----
-    function groupRow(kind, g) {
-        const li = el('li', `row is-${kind}`);
-        const art = el('span', 'row-art');
-        const main = el('a', 'row-main');
-        main.target = '_blank';
-        main.rel = 'noopener';
-        main.href = `https://music.apple.com/de/search?term=${encodeURIComponent(kind === 'artist' ? g.name : `${g.artist} ${g.name}`)}`;
-        main.append(el('span', 'row-title', g.name), el('span', 'row-sub', kind === 'artist' ? `${g.count} ${g.count === 1 ? 'song' : 'songs'}` : g.artist));
-        const m = el('span', 'row-meta');
-        m.dataset.at = g.at;
-        m.textContent = ago(g.at);
-        li.append(art, main, m);
-        lookUp(g.song).then((hit) => {
-            if (!hit.art) return;
-            const img = el('img');
-            img.alt = '';
-            img.decoding = 'async';
-            img.src = hit.art;
-            img.addEventListener('error', () => img.remove());
-            art.appendChild(img);
-        });
-        return li;
-    }
+    // the search: songs, artists, albums, each with when it last played, on a receipt of its own
     function renderPlayedSearch() {
-        const words = fold(playedQ.value).split(/\s+/).filter(Boolean);
-        const searching = words.length > 0;
-        playedList.hidden = searching;
-        playedResults.hidden = !searching;
-        if (!searching) return;
+        const words = playedQ.value.split(/\s+/).map(fold).filter(Boolean);
+        if (!words.length) { renderPlayedList(true); return; }
         const hit = (text) => { const f = fold(text); return words.every((w) => f.includes(w)); };
         const songs = playedSongs.filter((s) => hit(`${s.title} ${s.artist} ${s.album}`)).slice(0, 5);
         const artists = new Map(), albums = new Map();
@@ -2126,26 +2214,19 @@
                 if (!albums.has(k)) albums.set(k, { name: s.album, artist: s.artist, at: s.at, song: s });
             }
         }
-        const foundArtists = [...artists.values()].filter((g) => hit(g.name)).slice(0, 5);
-        const foundAlbums = [...albums.values()].filter((g) => hit(`${g.name} ${g.artist}`)).slice(0, 5);
-        playedResults.textContent = '';
-        const column = (title, rows) => {
-            if (!rows.length) return;
-            const col = el('section', 'played-col');
-            col.append(el('h3', '', title));
-            const ol = el('ol', 'rows');
-            rows.forEach((r) => ol.appendChild(r));
-            col.append(ol);
-            playedResults.append(col);
-        };
-        column('Songs', songs.map((s) => songRow(s, '', s.album ? `${s.artist} · ${s.album}` : s.artist)));
-        column('Artists', foundArtists.map((g) => groupRow('artist', g)));
-        column('Albums', foundAlbums.map((g) => groupRow('album', g)));
-        if (!playedResults.children.length) playedResults.append(el('p', 'played-none', `Nothing played lately matches “${playedQ.value.trim()}”`));
-        tickPlayed();
+        const foundArtists = [...artists.values()].filter((g) => hit(g.name)).slice(0, 3);
+        const foundAlbums = [...albums.values()].filter((g) => hit(`${g.name} ${g.artist}`)).slice(0, 3);
+        const parts = [
+            ['Songs', songs.map((s) => receiptRow({ name: s.title, sub: s.album ? `${s.artist} · ${s.album}` : s.artist, song: s, at: s.at }))],
+            ['Artists', foundArtists.map((g) => receiptRow({ kind: 'artist', name: g.name, sub: `${g.count} ${g.count === 1 ? 'song' : 'songs'}`, song: g.song, at: g.at }))],
+            ['Albums', foundAlbums.map((g) => receiptRow({ kind: 'album', name: g.name, sub: g.artist, song: g.song, at: g.at }))],
+        ].filter(([, rows]) => rows.length);
+        const said = `“${playedQ.value.trim()}”`;
+        const none = parts.length ? [] : [el('p', 'rc-none', `Nothing played lately matches ${said}.`)];
+        printOut(receipt(`Search: ${said}`, parts, [...none, dashes(true)], Date.now()), true);
     }
     let searchTimer = 0;
-    playedQ.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderPlayedSearch, 140); });
+    playedQ.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderPlayedSearch, 420); });
     playedQ.addEventListener('keydown', (e) => { if (e.key === 'Escape' && playedQ.value) { e.stopPropagation(); playedQ.value = ''; renderPlayedSearch(); } });
 
     // ---- installable: a service worker that asks the network first (see sw.js) -------------

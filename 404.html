@@ -5,19 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Not found · stole.cc</title>
     <meta name="robots" content="noindex">
-    <meta name="theme-color" content="#f4f4f1">
+    <meta name="theme-color" content="#05070b">
     <!-- served for any missing address, however deep: so every path here starts at the root -->
     <link rel="icon" href="/icon.svg" type="image/svg+xml">
     <link rel="icon" href="/icon-32.png" sizes="32x32" type="image/png">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-    <!-- the same theme as the homepage: the saved choice, else the system's -->
+    <!-- the same theme as the homepage -->
     <script>
         (function () {
-            var t = null;
+            var t = null, was = { light: 'paper', dark: 'orbit', sky: 'clouds', aurora: 'abyss', chrome: 'mercury', holo: 'paper' };
             try { t = localStorage.getItem('stole:theme'); } catch (e) {}
-            if (!/^(light|dark|sky|aurora|chrome|holo|cyber)$/.test(t || '')) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-            document.documentElement.dataset.theme = t;
+            t = was[t] || t;
+            document.documentElement.dataset.theme = /^(cyber|orbit|abyss|rain|dunes|clouds|mercury|paper)$/.test(t || '') ? t : 'cyber';
         })();
     </script>
     <link rel="preload" href="/fonts/inter-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -41,9 +41,10 @@
         .lost h1 {
             margin: 6px 0 0;
             font-size: clamp(30px, 6vw, 44px);
-            font-weight: 650;
+            font-family: var(--display);
+            font-weight: 700;
             line-height: 1.05;
-            letter-spacing: -.035em;
+            letter-spacing: -.01em;
             animation: up .6s var(--out) .55s both;
         }
         .lost p { max-width: 30em; margin: 0; color: var(--ink-2); font-size: 16.5px; animation: up .6s var(--out) .62s both; }
