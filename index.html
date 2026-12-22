@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>stole.cc</title>
     <meta name="description" content="Contact stole: Telegram @intodus, email p@stole.cc, Discord.">
-    <meta name="color-scheme" content="light dark">
-    <meta name="theme-color" content="#f4f4f1">
+    <meta name="color-scheme" content="dark light">
+    <meta name="theme-color" content="#05070b">
 
     <!-- link preview card (Telegram, Discord, iMessage, X…) -->
     <meta property="og:type" content="website">
@@ -14,12 +14,12 @@
     <meta property="og:url" content="https://stole.cc/">
     <meta property="og:title" content="stole.cc">
     <meta property="og:description" content="Telegram @intodus · p@stole.cc · Discord">
-    <meta property="og:image" content="https://stole.cc/og.png?v=2">
+    <meta property="og:image" content="https://stole.cc/og.png?v=3">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="stole.cc, with Telegram, email and Discord contacts.">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:image" content="https://stole.cc/og.png?v=2">
+    <meta name="twitter:image" content="https://stole.cc/og.png?v=3">
 
     <link rel="icon" href="icon.svg" type="image/svg+xml">
     <link rel="icon" href="icon-32.png" sizes="32x32" type="image/png">
@@ -28,13 +28,14 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="stole.cc">
 
-    <!-- pick the theme before first paint so nothing flashes: saved choice, else the system's -->
+    <!-- the theme before first paint, so nothing flashes: the one that was picked, else cyber. The names
+         from before the eight worlds stand for the one that's nearest -->
     <script>
         (function () {
-            var t = null;
+            var t = null, was = { light: 'paper', dark: 'orbit', sky: 'clouds', aurora: 'abyss', chrome: 'mercury', holo: 'paper' };
             try { t = localStorage.getItem('stole:theme'); } catch (e) {}
-            if (!/^(light|dark|sky|aurora|chrome|holo|cyber)$/.test(t || '')) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-            document.documentElement.dataset.theme = t;
+            t = was[t] || t;
+            document.documentElement.dataset.theme = /^(cyber|orbit|abyss|rain|dunes|clouds|mercury|paper)$/.test(t || '') ? t : 'cyber';
         })();
     </script>
 
@@ -53,15 +54,19 @@
             <canvas class="mini-eq" id="miniEq" aria-hidden="true"></canvas>
         </div>
         <div class="top-end">
-            <span class="clock"><time id="clock">--:--</time> <span class="dim">Frankfurt</span></span>
-            <div class="themes" role="radiogroup" aria-label="Theme">
-                <button class="theme-pick" type="button" role="radio" data-pick="light" aria-label="Light" title="Light"><i></i></button>
-                <button class="theme-pick" type="button" role="radio" data-pick="dark" aria-label="Dark" title="Dark"><i></i></button>
-                <button class="theme-pick" type="button" role="radio" data-pick="sky" aria-label="Sky" title="Sky"><i></i></button>
-                <button class="theme-pick" type="button" role="radio" data-pick="aurora" aria-label="Aurora" title="Aurora"><i></i></button>
-                <button class="theme-pick" type="button" role="radio" data-pick="chrome" aria-label="Chrome" title="Chrome"><i></i></button>
-                <button class="theme-pick" type="button" role="radio" data-pick="holo" aria-label="Holo" title="Holo"><i></i></button>
-                <button class="theme-pick" type="button" role="radio" data-pick="cyber" aria-label="Cyber" title="Cyber"><i></i></button>
+            <span class="clock on-haze"><time id="clock">--:--</time> <span class="dim">Frankfurt</span></span>
+            <div class="world">
+                <button class="world-btn" type="button" id="worldBtn" data-shot="cyber" aria-expanded="false" aria-controls="worlds"><i></i><span class="sr-only">Theme: </span><span id="worldName">Cyber</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg></button>
+                <div class="themes" id="worlds" role="radiogroup" aria-label="Theme" hidden>
+                    <button class="theme-pick" type="button" role="radio" data-pick="cyber" data-shot="cyber" aria-checked="false"><i></i>Cyber</button>
+                    <button class="theme-pick" type="button" role="radio" data-pick="orbit" data-shot="orbit" aria-checked="false"><i></i>Orbit</button>
+                    <button class="theme-pick" type="button" role="radio" data-pick="abyss" data-shot="abyss" aria-checked="false"><i></i>Abyss</button>
+                    <button class="theme-pick" type="button" role="radio" data-pick="rain" data-shot="rain" aria-checked="false"><i></i>Rain</button>
+                    <button class="theme-pick" type="button" role="radio" data-pick="dunes" data-shot="dunes" aria-checked="false"><i></i>Dunes</button>
+                    <button class="theme-pick" type="button" role="radio" data-pick="clouds" data-shot="clouds" aria-checked="false"><i></i>Clouds</button>
+                    <button class="theme-pick" type="button" role="radio" data-pick="mercury" data-shot="mercury" aria-checked="false"><i></i>Mercury</button>
+                    <button class="theme-pick" type="button" role="radio" data-pick="paper" data-shot="paper" aria-checked="false"><i></i>Paper</button>
+                </div>
             </div>
         </div>
     </header>
@@ -70,52 +75,31 @@
         <section class="hero wrap">
             <div class="hero-text">
                 <h1 class="wordmark" aria-label="stole.cc"><span class="wm-part">stole</span><span class="wm-part wm-dot">.</span><span class="wm-part wm-tld">cc</span></h1>
-                <p class="about">Hello visitor, my name’s Philipp and I’m located in Germany. If you would like to look at my stuff or contact me, you’re in the right place :)</p>
+                <p class="about on-haze">Hello visitor, my name’s Philipp and I’m located in Germany. If you would like to look at my stuff or contact me, you’re in the right place :)</p>
 
                 <section class="contact" aria-labelledby="contact-h">
                     <div class="sec-head">
                         <h2 id="contact-h">Contact</h2>
-                        <span class="hint keys-only">Press 1–3 to copy</span>
+                        <span class="hint">Press a key to copy</span>
                     </div>
-                    <ul class="links">
+                    <ul class="keypad">
                         <li class="link" data-key="1">
-                            <span class="ico" aria-hidden="true">
-                                <svg viewBox="0 0 24 24"><path d="M21.5 4.5 2.9 11.6c-.9.4-.9 1.6.1 1.9l4.6 1.4 1.8 5.5c.2.7 1.1.9 1.6.4l2.6-2.5 4.7 3.5c.6.4 1.4.1 1.6-.6L22.9 5.9c.2-.9-.6-1.7-1.4-1.4ZM9.6 14.6l8.3-6.9-6.6 8.2-.4 3.1-1.3-4.4Z"/></svg>
-                            </span>
-                            <div class="link-body">
-                                <span class="svc">Telegram</span>
-                                <a class="val" href="https://t.me/intodus" target="_blank" rel="noopener">@intodus</a>
-                            </div>
-                            <span class="acts">
-                                <button class="btn" type="button" data-copy="@intodus" aria-label="Copy Telegram handle">Copy</button>
-                                <a class="btn" href="https://t.me/intodus" target="_blank" rel="noopener">Open</a>
-                            </span>
+                            <button class="cap" type="button" data-copy="@intodus">
+                                <span class="sr-only">Copy </span><span class="cap-top"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 4.5 2.9 11.6c-.9.4-.9 1.6.1 1.9l4.6 1.4 1.8 5.5c.2.7 1.1.9 1.6.4l2.6-2.5 4.7 3.5c.6.4 1.4.1 1.6-.6L22.9 5.9c.2-.9-.6-1.7-1.4-1.4ZM9.6 14.6l8.3-6.9-6.6 8.2-.4 3.1-1.3-4.4Z"/></svg><span class="cap-no keys-only" aria-hidden="true">1</span><span class="cap-name">Telegram </span><span class="cap-val">@intodus</span></span>
+                            </button>
+                            <a class="cap-open" href="https://t.me/intodus" target="_blank" rel="noopener">Open<span class="sr-only"> Telegram</span> <span class="btn-arrow" aria-hidden="true">↗</span></a>
                         </li>
                         <li class="link" data-key="2">
-                            <span class="ico" aria-hidden="true">
-                                <svg viewBox="0 0 24 24"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v.4l8 5.1 8-5.1V7H4Zm16 2.8-7.5 4.8a1 1 0 0 1-1 0L4 9.8V17h16V9.8Z"/></svg>
-                            </span>
-                            <div class="link-body">
-                                <span class="svc">Email</span>
-                                <a class="val" href="mailto:p@stole.cc">p@stole.cc</a>
-                            </div>
-                            <span class="acts">
-                                <button class="btn" type="button" data-copy="p@stole.cc" aria-label="Copy email address">Copy</button>
-                                <a class="btn" href="mailto:p@stole.cc">Write</a>
-                            </span>
+                            <button class="cap" type="button" data-copy="p@stole.cc">
+                                <span class="sr-only">Copy </span><span class="cap-top"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v.4l8 5.1 8-5.1V7H4Zm16 2.8-7.5 4.8a1 1 0 0 1-1 0L4 9.8V17h16V9.8Z"/></svg><span class="cap-no keys-only" aria-hidden="true">2</span><span class="cap-name">Email </span><span class="cap-val">p@stole.cc</span></span>
+                            </button>
+                            <a class="cap-open" href="mailto:p@stole.cc">Write<span class="sr-only"> an email</span> <span class="btn-arrow" aria-hidden="true">↗</span></a>
                         </li>
                         <li class="link" data-key="3">
-                            <span class="ico" aria-hidden="true">
-                                <svg viewBox="0 0 24 24"><path d="M19.3 5.4A17 17 0 0 0 15 4l-.5 1.1a15.6 15.6 0 0 0-5 0L9 4a17 17 0 0 0-4.3 1.4C2 9.5 1.2 13.5 1.6 17.4A17 17 0 0 0 6.9 20l1.1-1.8c-.6-.2-1.2-.5-1.7-.9l.4-.3a12.2 12.2 0 0 0 10.6 0l.4.3c-.5.4-1.1.7-1.7.9l1.1 1.8a17 17 0 0 0 5.3-2.6c.5-4.6-.8-8.5-3.1-12ZM8.7 15c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1Zm6.6 0c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1Z"/></svg>
-                            </span>
-                            <div class="link-body">
-                                <span class="svc">Discord</span>
-                                <a class="val" href="https://discord.com/users/832332232982528000" target="_blank" rel="noopener">View profile</a>
-                            </div>
-                            <span class="acts">
-                                <button class="btn" type="button" data-copy="https://discord.com/users/832332232982528000" data-copy-name="Discord profile link" aria-label="Copy Discord profile link">Copy</button>
-                                <a class="btn" href="https://discord.com/users/832332232982528000" target="_blank" rel="noopener">Open</a>
-                            </span>
+                            <button class="cap" type="button" data-copy="https://discord.com/users/832332232982528000" data-copy-name="Discord profile link">
+                                <span class="sr-only">Copy </span><span class="cap-top"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.3 5.4A17 17 0 0 0 15 4l-.5 1.1a15.6 15.6 0 0 0-5 0L9 4a17 17 0 0 0-4.3 1.4C2 9.5 1.2 13.5 1.6 17.4A17 17 0 0 0 6.9 20l1.1-1.8c-.6-.2-1.2-.5-1.7-.9l.4-.3a12.2 12.2 0 0 0 10.6 0l.4.3c-.5.4-1.1.7-1.7.9l1.1 1.8a17 17 0 0 0 5.3-2.6c.5-4.6-.8-8.5-3.1-12ZM8.7 15c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1Zm6.6 0c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1Z"/></svg><span class="cap-no keys-only" aria-hidden="true">3</span><span class="cap-name">Discord </span><span class="cap-val">Profile link</span></span>
+                            </button>
+                            <a class="cap-open" href="https://discord.com/users/832332232982528000" target="_blank" rel="noopener">Open<span class="sr-only"> the Discord profile</span> <span class="btn-arrow" aria-hidden="true">↗</span></a>
                         </li>
                     </ul>
 
@@ -190,52 +174,44 @@
             </section>
         </section>
 
+        <!-- the playlist: a crate of records to flip through (app.js places the sleeves), and its index -->
         <section class="crate wrap reveal" aria-labelledby="crate-h">
             <div class="crate-head">
-                <div>
+                <div class="on-haze">
                     <p class="eyebrow">Playlist</p>
-                    <h2 id="crate-h" class="crate-name"><span id="plName">݁ᛪ༙ dg nr. 9 ᓚᘏᗢ</span></h2>
+                    <h2 id="crate-h" class="big crate-name"><span id="plName">݁ᛪ༙ dg nr. 9 ᓚᘏᗢ</span></h2>
                     <p class="sub">my compact playlist, click at some songs to give them a listen!</p>
                 </div>
-                <div class="crate-tools">
+                <div class="crate-tools on-haze">
                     <span class="meta" id="plMeta"></span>
-                    <div class="view-pick" role="radiogroup" aria-label="View">
-                        <button class="vp" type="button" role="radio" data-view="grid" aria-label="Grid" title="Grid">
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></svg>
-                        </button>
-                        <button class="vp" type="button" role="radio" data-view="wall" aria-label="Wall" title="Wall">
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6.5 3 8.5v7l5.5 2Z" opacity=".55"/><rect x="9" y="4.5" width="6" height="15" rx="1.2"/><path d="M15.5 6.5 21 8.5v7l-5.5 2Z" opacity=".55"/></svg>
-                        </button>
-                    </div>
-                    <label class="search">
-                        <span class="sr-only">Filter songs</span>
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-                        <input type="search" id="plFilter" placeholder="Song, artist, album" autocomplete="off" spellcheck="false">
-                    </label>
-                    <button class="btn term-open" type="button" id="termOpen" hidden><span class="term-open-ico" aria-hidden="true">&gt;_</span>Terminal</button>
                     <a class="btn" id="plOpen" href="#" target="_blank" rel="noopener">Apple Music<span class="btn-arrow" aria-hidden="true">↗</span></a>
                 </div>
             </div>
-            <div class="crate-body">
-                <div class="crate-main">
-                    <div class="pl-wrap" id="plWrap">
-                        <ol class="pl" id="plList"></ol>
-                    </div>
-                    <div class="pl-foot">
-                        <button class="btn" type="button" id="plMore" aria-controls="plWrap" aria-expanded="false">Show all songs</button>
-                    </div>
-                    <!-- the same songs as a wall of covers in 3D: drag, scroll or use the arrow keys; a click on the middle one plays it -->
-                    <div class="wall" id="wall" hidden tabindex="0" role="listbox" aria-label="Covers: drag or use the arrow keys, Enter plays">
-                        <div class="wall-stage" id="wallStage"></div>
-                        <div class="wall-info"><span class="wall-title" id="wallTitle"></span><span class="wall-artist" id="wallArtist"></span></div>
-                        <input class="wall-scrub" id="wallScrub" type="range" min="0" max="0" value="0" step="1" aria-label="Position in the wall">
+            <div class="dig">
+                <div class="box" id="box" tabindex="0" role="slider" aria-label="Records in the crate" aria-valuemin="1" aria-valuemax="1" aria-valuenow="1">
+                    <div class="box-floor"></div>
+                    <div class="box-stage" id="boxStage"><span class="box-side"></span><span class="box-side"></span><span class="box-back"></span></div>
+                    <div class="box-front">
+                        <div class="box-card" id="boxCard"><span class="box-no" id="boxNo"></span><span class="box-title" id="boxTitle"></span><span class="box-len" id="boxLen"></span><span class="box-artist" id="boxArtist"></span></div>
                     </div>
                 </div>
+                <div class="index card">
+                    <label class="search">
+                        <span class="sr-only">Filter songs</span>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+                        <input type="search" id="plFilter" placeholder="Song, artist, album" autocomplete="off" spellcheck="false">
+                    </label>
+                    <ol class="pl" id="plList"></ol>
+                </div>
+            </div>
+        </section>
 
-                <!-- a terminal beside the playlist, running ASCII programs (term/): a click switches to the next.
-                     Its window buttons: red slides it away (the playlist takes the room), yellow makes it small
-                     again, green makes it big. The slot keeps its place in the grid while it's big. -->
-                <div class="term-slot" id="termSlot">
+        <!-- the terminal, running programs in characters (term/): a tab, or a click on the screen, switches.
+             Its window buttons: red closes it, yellow makes it small again, green makes it big. The slot
+             keeps its place while it's big. -->
+        <section class="console wrap reveal" aria-label="Terminal">
+            <button class="term-open" type="button" id="termOpen" hidden><span class="term-open-ico" aria-hidden="true">&gt;_</span>Open the terminal</button>
+            <div class="term-slot" id="termSlot">
                 <aside class="term" id="term" aria-label="Terminal">
                     <div class="term-bar">
                         <span class="term-dots">
@@ -248,70 +224,70 @@
                             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
                         </button>
                     </div>
+                    <nav class="term-tabs" id="termTabs" aria-label="Terminal programs"></nav>
                     <div class="term-body">
-                        <p class="term-line"><span class="term-user">stole@cc</span> <span class="term-dir">~</span> <span class="term-sign">%</span> <span class="term-cmd" id="termCmd" style="--n: 14">./helix --glow</span><span class="term-int" id="termInt" hidden>^C</span><span class="term-caret term-caret-cmd" aria-hidden="true"></span></p>
+                        <p class="term-line"><span class="term-user">stole@cc</span> <span class="term-dir">~</span> <span class="term-sign">%</span> <span class="term-cmd" id="termCmd" style="--n: 18">./stole.cc --heist</span><span class="term-int" id="termInt" hidden>^C</span><span class="term-caret term-caret-cmd" aria-hidden="true"></span></p>
                         <div class="term-screen" id="termScreen" tabindex="0" role="button" aria-label="ASCII art in the terminal. Click, or press Enter, for the next program."></div>
                         <div class="term-out" id="termOut" aria-live="polite"></div>
                         <p class="term-line term-status"><label class="term-prompt" for="termInput"><span class="term-dot" aria-hidden="true"></span><span id="termState"></span><span class="term-typed" aria-hidden="true"><span id="termBefore"></span><span class="term-caret" id="termCaret"></span><span id="termAfter"></span></span><input class="term-input" id="termInput" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="Type a command; help lists them"></label><span class="term-right" aria-hidden="true"><span class="term-hint"></span><span id="termFps"></span></span></p>
                     </div>
                 </aside>
-                </div>
-                <div class="term-backdrop" id="termBackdrop" hidden></div>
-                <!-- with the big window: the programs on its left (a bar showing where you are, to jump
-                     to any of them), and the player on its right, on the cover's colours, moving with the music -->
-                <nav class="term-nav" id="termNav" aria-label="Programs" hidden>
-                    <span class="tn-track" aria-hidden="true"><span class="tn-thumb" id="tnThumb"></span></span>
-                    <div class="tn-list" id="tnList"></div>
-                </nav>
-                <aside class="side-player" id="sidePlayer" aria-label="Player" hidden>
-                    <canvas class="sp-bg" id="spBg" aria-hidden="true"></canvas>
-                    <div class="sp-body">
-                        <img class="sp-art" id="spArt" alt="">
-                        <div class="sp-text">
-                            <span class="sp-title" id="spTitle">—</span>
-                            <span class="sp-artist" id="spArtist"></span>
-                        </div>
-                        <div class="sp-seek">
-                            <input type="range" id="spSeek" min="0" max="1000" value="0" step="1" aria-label="Position">
-                            <div class="sp-times"><span id="spCur">0:00</span><span id="spDur">0:30</span></div>
-                        </div>
-                        <div class="sp-ctrls">
-                            <button class="sp-btn" type="button" id="spPrev" aria-label="Previous track">
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5.9v12.2a.9.9 0 0 1-1.4.8L9.6 12.8a1 1 0 0 1 0-1.6l9-6.1a.9.9 0 0 1 1.4.8Z"/></svg>
-                            </button>
-                            <button class="sp-btn sp-main" type="button" id="spPlay" aria-label="Play">
-                                <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.9l10.2-6.4a1 1 0 0 0 0-1.8L9.5 4.7A1 1 0 0 0 8 5.6Z"/></svg>
-                                <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
-                            </button>
-                            <button class="sp-btn" type="button" id="spNext" aria-label="Next track">
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5.9v12.2a.9.9 0 0 0 1.4.8l9-6.1a1 1 0 0 0 0-1.6l-9-6.1A.9.9 0 0 0 4 5.9Z"/></svg>
-                            </button>
-                        </div>
-                        <label class="sp-vol">
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-                            <span class="sr-only">Volume</span>
-                            <input type="range" id="spVol" min="0" max="100" value="70">
-                        </label>
-                    </div>
-                </aside>
             </div>
+            <div class="term-backdrop" id="termBackdrop" hidden></div>
+            <!-- with the big window: the programs on its left (a bar showing where you are, to jump
+                 to any of them), and the player on its right, on the cover's colours, moving with the music -->
+            <nav class="term-nav" id="termNav" aria-label="Programs" hidden>
+                <span class="tn-track" aria-hidden="true"><span class="tn-thumb" id="tnThumb"></span></span>
+                <div class="tn-list" id="tnList"></div>
+            </nav>
+            <aside class="side-player" id="sidePlayer" aria-label="Player" hidden>
+                <canvas class="sp-bg" id="spBg" aria-hidden="true"></canvas>
+                <div class="sp-body">
+                    <img class="sp-art" id="spArt" alt="">
+                    <div class="sp-text">
+                        <span class="sp-title" id="spTitle">—</span>
+                        <span class="sp-artist" id="spArtist"></span>
+                    </div>
+                    <div class="sp-seek">
+                        <input type="range" id="spSeek" min="0" max="1000" value="0" step="1" aria-label="Position">
+                        <div class="sp-times"><span id="spCur">0:00</span><span id="spDur">0:30</span></div>
+                    </div>
+                    <div class="sp-ctrls">
+                        <button class="sp-btn" type="button" id="spPrev" aria-label="Previous track">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5.9v12.2a.9.9 0 0 1-1.4.8L9.6 12.8a1 1 0 0 1 0-1.6l9-6.1a.9.9 0 0 1 1.4.8Z"/></svg>
+                        </button>
+                        <button class="sp-btn sp-main" type="button" id="spPlay" aria-label="Play">
+                            <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.9l10.2-6.4a1 1 0 0 0 0-1.8L9.5 4.7A1 1 0 0 0 8 5.6Z"/></svg>
+                            <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+                        </button>
+                        <button class="sp-btn" type="button" id="spNext" aria-label="Next track">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5.9v12.2a.9.9 0 0 0 1.4.8l9-6.1a1 1 0 0 0 0-1.6l-9-6.1A.9.9 0 0 0 4 5.9Z"/></svg>
+                        </button>
+                    </div>
+                    <label class="sp-vol">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                        <span class="sr-only">Volume</span>
+                        <input type="range" id="spVol" min="0" max="100" value="70">
+                    </label>
+                </div>
+            </aside>
         </section>
 
-        <!-- recently played: from the stole.cc Helper, through Lanyard; hidden until there's data -->
+        <!-- recently played, as a receipt: from the stole.cc Helper, through Lanyard; hidden until there's data -->
         <section class="played wrap reveal" id="played" aria-labelledby="played-h" hidden>
-            <div class="sec-head">
-                <h2 id="played-h">Recently played</h2>
-                <span class="hint">from Apple Music</span>
-            </div>
-            <div class="card played-card">
-                <label class="played-search">
+            <div class="played-side on-haze">
+                <h2 class="big" id="played-h">Recently played</h2>
+                <p class="sub">What I had on in Apple Music, fresh out of the printer.</p>
+                <label class="search">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
                     <span class="sr-only">Search what was played</span>
                     <input type="search" id="playedQ" placeholder="When did I last play …" autocomplete="off" spellcheck="false">
-                    <span class="played-count" id="playedCount"></span>
                 </label>
-                <ol class="rows played-list" id="playedList"></ol>
-                <div class="played-results" id="playedResults" hidden></div>
+                <p class="played-count" id="playedCount"></p>
+            </div>
+            <div class="printer" id="printer">
+                <div class="printer-head" aria-hidden="true"><span>stole.cc</span><i class="printer-led"></i></div>
+                <div class="paper-out"><div class="paper" id="paper"></div></div>
             </div>
         </section>
 
