@@ -273,21 +273,23 @@
             </aside>
         </section>
 
-        <!-- recently played, as a receipt: from the stole.cc Helper, through Lanyard; hidden until there's data -->
+        <!-- recently played, as a pile of records: from the stole.cc Helper, through Lanyard; hidden until there's data -->
         <section class="played wrap reveal" id="played" aria-labelledby="played-h" hidden>
             <div class="played-side on-haze">
                 <h2 class="big" id="played-h">Recently played</h2>
-                <p class="sub">What I had on in Apple Music, fresh out of the printer.</p>
+                <p class="sub">What I had on in Apple Music, the last one on top.</p>
                 <label class="search">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
                     <span class="sr-only">Search what was played</span>
                     <input type="search" id="playedQ" placeholder="When did I last play …" autocomplete="off" spellcheck="false">
                 </label>
-                <p class="played-count" id="playedCount"></p>
+                <p class="played-count" id="playedCount" role="status"></p>
             </div>
-            <div class="printer" id="printer">
-                <div class="printer-head" aria-hidden="true"><span>stole.cc</span><i class="printer-led"></i></div>
-                <div class="paper-out"><div class="paper" id="paper"></div></div>
+            <ul class="also" id="playedAlso" aria-label="Artists and albums with that name"></ul>
+            <div class="pile" id="pile">
+                <div class="pile-top is-empty" id="pileTop" aria-hidden="true"><span class="pile-sleeve"><i class="pile-disc"></i><i class="pile-cover"></i></span></div>
+                <div class="spines-gone" id="spinesGone"></div>
+                <ol class="spines" id="spines"></ol>
             </div>
         </section>
 
