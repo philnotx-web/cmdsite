@@ -15,10 +15,9 @@
     <script src="page.js" type="module"></script>
 </head>
 <body>
-    <!-- The eight pages are drawn on the canvas (page.js). What's below is the same thing for the keyboard
+    <!-- The seven pages are drawn on the canvas (page.js). What's below is the same thing for the keyboard
          and screen readers, and the small print and the buttons that are laid over the canvas. -->
     <canvas id="sheet" aria-hidden="true"></canvas>
-    <canvas id="look" aria-hidden="true"></canvas>
 
     <nav class="tabs" aria-label="Pages">
         <a href="#home">stole.cc</a>
@@ -26,7 +25,6 @@
         <a href="#telegram">Telegram</a>
         <a href="#email">Email</a>
         <a href="#github">GitHub</a>
-        <a href="#visuals">Visuals</a>
         <a href="#played">Recently played</a>
         <a href="#playlist">Playlist</a>
     </nav>
@@ -78,18 +76,8 @@
             <div class="block" data-at="github.block"></div>
         </section>
 
-        <section class="panel" id="visuals" aria-labelledby="h5">
-            <h2 class="sr" id="h5">Visuals</h2>
-            <div class="block" data-at="visuals.block"></div>
-            <button type="button" class="pick" data-at="visuals.p0" aria-pressed="true">Eye</button>
-            <button type="button" class="pick" data-at="visuals.p1" aria-pressed="false">Birds</button>
-            <button type="button" class="pick" data-at="visuals.p2" aria-pressed="false">Sea</button>
-            <button type="button" class="pick" data-at="visuals.p3" aria-pressed="false">Medusa</button>
-            <p class="hint" data-at="visuals.hint">Made of characters. Hold the picture to see them.</p>
-        </section>
-
-        <section class="panel" id="played" aria-labelledby="h6">
-            <h2 class="sr" id="h6">Recently played</h2>
+        <section class="panel" id="played" aria-labelledby="h5">
+            <h2 class="sr" id="h5">Recently played</h2>
             <label class="find" data-at="played.find"><span class="sr">Search what was played</span><input type="search" id="pyFilter" placeholder="When did I last play …" autocomplete="off" spellcheck="false" maxlength="40"></label>
             <ul id="pyAlso" data-at="played.also" aria-label="Artists and albums with that name"></ul>
             <p id="pyMeta" data-at="played.meta" role="status"></p>
@@ -106,8 +94,8 @@
             <ol class="rows" id="pyRows" data-at="played.block"></ol>
         </section>
 
-        <section class="panel" id="playlist" aria-labelledby="h7">
-            <h2 class="sr" id="h7">Playlist</h2>
+        <section class="panel" id="playlist" aria-labelledby="h6">
+            <h2 class="sr" id="h6">Playlist</h2>
             <label class="find" data-at="playlist.find"><span class="sr">Search the playlist</span><input type="search" id="plFilter" aria-controls="plRows" placeholder="Song, artist, album" autocomplete="off" spellcheck="false"></label>
             <p data-at="playlist.meta" class="split"><span id="plMeta" role="status"></span> <a class="go" id="plOpen" target="_blank" rel="noopener">Apple Music</a></p>
             <div class="song" data-at="playlist.text">
