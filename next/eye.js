@@ -177,7 +177,9 @@ void main() {
     o = vec4(clamp(tone, 0., 1.), ink, other, rnd);
 }`;
 
+// from the darkest to the brightest: red, and the same in blue
 export const HEAT = [0.13, 0.008, 0.004, 0.47, 0.03, 0.012, 1, 0.125, 0.03, 1, 0.4, 0.13, 1, 0.73, 0.42, 1, 0.93, 0.72];
+const COLD = [0.008, 0.03, 0.17, 0.016, 0.13, 0.58, 0.05, 0.4, 1, 0.2, 0.62, 1, 0.54, 0.83, 1, 0.86, 0.97, 1];
 
 export function makeEye() {
     const press = makePrinter();
@@ -188,7 +190,8 @@ export function makeEye() {
     const plate = press.plate(), s = scene.at;
     return {
         canvas, room, lost, onto,
-        draw({ w, h, dpr, char, time, gaze, open, pupil, glow, wild, turn, view }) {
+        // cold: from red (0) to blue (1)
+        draw({ w, h, dpr, char, time, gaze, open, pupil, glow, wild, turn, view, cold = 0 }) {
             if (lost()) return;
             const { cols, rows, aspect } = press.size(w, h, char, dpr);
             press.onPlate(plate, cols, rows);
@@ -198,7 +201,7 @@ export function makeEye() {
             gl.uniform2f(s.u_mark, Math.floor(cols * (0.5 + (gaze[0] * 0.78 - view[0]) / (view[2] * aspect))) + 2, Math.floor(rows * (0.5 + (gaze[1] * 0.78 - view[1]) / view[2])));
             for (const [k, v] of [['u_time', time], ['u_open', open], ['u_pupil', pupil], ['u_glow', glow], ['u_wild', wild], ['u_aspect', aspect]]) gl.uniform1f(s[k], v);
             gl.drawArrays(gl.TRIANGLES, 0, 3);
-            press.print(plate, cols, rows, HEAT);
+            press.print(plate, cols, rows, HEAT.map((v, i) => v + (COLD[i] - v) * cold), [0, 0, 0], [0.82 - 0.14 * cold, 0.74 + 0.04 * cold, 0.72 + 0.14 * cold]);
         },
     };
 }

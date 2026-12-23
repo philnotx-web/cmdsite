@@ -14,7 +14,6 @@ import { makePlayer, coverUrl } from './sound.js';
 import { watch, makeFinder, songKey, fold, ago } from './mac.js';
 import { HEAT, makeEye, makeMind } from './eye.js';
 import { makeTapes } from './tape.js';
-import { makeLook, LOOKS } from './look.js';
 
 const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), mix = (a, b, t) => a + (b - a) * t, smooth = (t) => { t = clamp(t); return t * t * (3 - 2 * t); };
@@ -24,8 +23,8 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const root = document.documentElement, still = matchMedia('(prefers-reduced-motion: reduce)');
 const PLAYLIST = window.STOLE_PLAYLIST, tracks = PLAYLIST.tracks;
-const HOME = 0, DISCORD = 1, TELEGRAM = 2, EMAIL = 3, GITHUB = 4, LOOK = 5, PLAYED = 6, LIST = 7, LAST = 7;
-const NAMES = ['STOLE.CC', 'DISCORD', 'TELEGRAM', 'EMAIL', 'GITHUB', 'VISUALS', 'RECENTLY PLAYED', 'PLAYLIST'], ALL = NAMES.length;
+const HOME = 0, DISCORD = 1, TELEGRAM = 2, EMAIL = 3, GITHUB = 4, PLAYED = 5, LIST = 6, LAST = 6;
+const NAMES = ['STOLE.CC', 'DISCORD', 'TELEGRAM', 'EMAIL', 'GITHUB', 'RECENTLY PLAYED', 'PLAYLIST'], ALL = NAMES.length;
 // what's on in the window of each page (Discord has the eye), and the names to write to
 const FILM = { [HOME]: 'fire', [TELEGRAM]: 'riders', [EMAIL]: 'horses', [GITHUB]: 'city', [PLAYED]: 'pass', [LIST]: 'tunnel' };
 const HANDLE = { [TELEGRAM]: ['@INTO', 'DUS'], [EMAIL]: ['P@', 'STOLE', '.CC'], [GITHUB]: ['PHIL', 'NOTX', '-WEB'] };
@@ -33,7 +32,7 @@ const signs = (s) => plain(s.normalize('NFC').replace(/ᓚᘏᗢ/g, ` ${CAT} `).
 // the name of the playlist: its little drawings are characters of this typeface
 const TITLE = (signs(PLAYLIST.name || '') || 'PLAYLIST').split(' ');
 // paper, ink, and a third colour. The playlist's page takes on those of the song once one plays
-const INKS = [['#ff3d22', '#0c0403', '#ffe9c9'], ['#a48bff', '#0a0614', '#ffffff'], ['#3fa9ff', '#030a12', '#ffffff'], ['#f3e6cf', '#0d0905', '#ffffff'], ['#ff8ac4', '#12040b', '#ffffff'], ['#0b0a0d', '#f1ece2', '#ffffff'], ['#c9ee3a', '#0a0c02', '#ffffff'], ['#ff9124', '#1a0c05', '#fffaf5']];
+const INKS = [['#ff3d22', '#0c0403', '#ffe9c9'], ['#a48bff', '#0a0614', '#ffffff'], ['#3fa9ff', '#030a12', '#ffffff'], ['#f3e6cf', '#0d0905', '#ffffff'], ['#ff8ac4', '#12040b', '#ffffff'], ['#c9ee3a', '#0a0c02', '#ffffff'], ['#ff9124', '#1a0c05', '#fffaf5']];
 
 let toastTimer = 0;
 function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.add('is-on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('is-on'), 1900); }
@@ -201,7 +200,7 @@ function fit(words, sep, room, shape, swell, word, full = room) {
 
 const canvas = $('#sheet'), ctx = canvas.getContext('2d', { alpha: false });
 let W = 0, H = 0, dpr = 1, phone = false, cut = 12, edge = 12, ty = 17, bar = 50, sideW = 340, textH = 0;
-const HOLD = [0.3, 0.55, 0.45, 0.45, 0.45, 0.7, 0.5, 0], MOVE = 0.8;   // how long a page stays and how long the change takes, in screens
+const HOLD = [0.3, 0.55, 0.45, 0.45, 0.45, 0.5, 0], MOVE = 0.8;   // how long a page stays and how long the change takes, in screens
 let starts = [], holds = [], screenful = 0;
 function measure() {
     const was = [W, H, dpr].join();
@@ -270,10 +269,10 @@ for (const e of ['touchend', 'touchcancel']) addEventListener(e, () => { held = 
 let songInks = INKS[LIST], wipe = null, started = false;
 const inksFor = (k) => (k === LIST ? songInks : INKS[k]);
 const tabs = NAMES.map(() => new Word()), big = NAMES.map(() => new Word());
-const extra = { clock: new Word(), status: new Word(), doing: new Word(), telegram: new Word(), email: new Word(), github: new Word(), none: new Word(), look: LOOKS.map(() => new Word()) };
+const extra = { clock: new Word(), status: new Word(), doing: new Word(), telegram: new Word(), email: new Word(), github: new Word(), none: new Word() };
 const tiles = { prev: new Spring(box(0, 0, 0, 0)), play: new Spring(box(0, 0, 0, 0)), next: new Spring(box(0, 0, 0, 0)) };
 const mouse = { x: -1, y: -1, in: false, at: -1e5 };
-const zeros = () => NAMES.map(() => 0), pull = zeros(), reach = zeros(), loud = zeros(), calm = zeros().fill(0.3), tilePull = [0, 0, 0], pickPull = LOOKS.map(() => 0);
+const zeros = () => NAMES.map(() => 0), pull = zeros(), reach = zeros(), loud = zeros(), calm = zeros().fill(0.3), tilePull = [0, 0, 0];
 // the fire has the colours of the eye, a little darker in the middle so that the letters keep their edges
 const FIRE = HEAT.map((v, i) => (i < 9 ? v * 0.86 : v));
 const none = [false, false], glass = zeros();
@@ -281,8 +280,6 @@ let L = null, bins = new Float32Array(48), tick = 0;
 let eyeEach = 1, eyeTurn = 0, eyeSlow = 0;   // on a slow machine the eye and the films skip frames, the rest stays smooth
 const copied = { discord: 0, telegram: 0, email: 0, github: 0 };
 const person = { status: '', name: '', doing: null };
-let lookPick = 0;
-const lookFile = (file) => new URL(`looks/${file}`, import.meta.url).href;
 const eye = makeEye(), mind = makeMind(), tapeAt = (file) => new URL(`tapes/${file}`, import.meta.url).href, tapes = makeTapes(tapeAt);
 
 function setInks(next, from) {
@@ -304,7 +301,7 @@ function paintPage(k) {
 
 // ---- plan: where everything belongs ------------------------------------------------------------------
 
-const RANGE = [[45, 95], [95, 190], [190, 480], [480, 1300], [1300, 2800], [2100, 4200], [2800, 5600], [5600, 12000]];  // hertz: which part of the music moves which tab
+const RANGE = [[45, 95], [95, 190], [190, 480], [480, 1300], [1300, 2800], [2800, 5600], [5600, 12000]];  // hertz: which part of the music moves which tab
 // a page gets the space between y0 and y1. While that's little, its word takes all of it; the column and
 // the block come up when there's nearly enough
 const late = (v) => smooth((v - 0.5) / 0.42);
@@ -314,11 +311,6 @@ const NAME_H = 112, band = () => (H < 620 ? -cut : Math.min(118, H * 0.14));
 const sideHeight = (k) => ({ [HOME]: textH + 62, [DISCORD]: 72 + cut + 84 + cut + 50, [TELEGRAM]: NAME_H + cut + 50, [EMAIL]: NAME_H * 1.25 + cut + 50, [GITHUB]: NAME_H * 1.25 + cut + 50, [PLAYED]: 48 + cut + 72 + 30 + (band() > 0 ? band() + cut : 0), [LIST]: 48 + cut + 84 + cut + 58 + band() + cut })[k];
 function part(k, y0, y1) {
     const full = H - (k ? bar : 0), h = Math.max(0, y1 - y0), o = clamp(h / full), r = late(o), m = Math.min(edge, h * 0.12), x = edge, w = W - 2 * edge, foot = k === LIST ? (phone ? 24 : 26) : 0;
-    if (k === LOOK) {
-        // no word and no column: the picture takes it all, down to a strip with the names of the four
-        const strip = (phone ? 54 : clamp(H * 0.078, 48, 84)) * r;
-        return { k, o, r, y0, y1, word: box(0, y0, W, 0), low: 0, side: box(0, y1 - strip, W, strip), block: box(0, y0, W, Math.max(0, h - strip)), foot: box(0, y1, W, 0) };
-    }
     const A = full - 2 * edge, low = A * (1 - wordShare(k)) - cut, room = Math.max(1, h - 2 * m);
     const word = box(x, y0 + m, w, Math.max(1, room - (low + cut) * r)), y = word.y + word.h + cut * r, lh = Math.max(0, (low - foot) * r), p = { k, o, r, y0, y1, word, low: low - foot };
     if (phone) {
@@ -534,11 +526,6 @@ function column(p) {
         c.acts = down(low - acts, acts);
         if (phone) { const a = person.doing ? w * 0.36 : w; c.status = down(y, mid, 0, a); c.doing = down(y, mid, a + cut, w - a - cut); } else { const a = person.doing ? clamp(mid * 0.32, 50, 190) : mid; c.status = down(y, a); c.doing = down(y + a + cut, mid - a - cut); }
         c.head.side = head;
-    } else if (p.k === LOOK) {
-        const say = phone ? 0 : 19 * ty, n = LOOKS.length, share = LOOKS.map((s, i) => ([...s].length + 2.6) * (1 + 0.16 * pickPull[i])), all = share.reduce((a, b) => a + b, 0);
-        let x = 0;
-        for (let i = 0; i < n; i++) { const wide = ((w - say) * share[i]) / all; c[`p${i}`] = box(s.x + x, s.y, wide, s.h); x += wide; }
-        c.hint = phone ? null : box(s.x + x + ty, s.y, say - 2 * ty, s.h);
     } else if (HANDLE[p.k]) {
         // the name, a code for the phone (or what happened on GitHub), and the two things to do
         const acts = line + 2, room = low - acts - cut;
@@ -731,7 +718,10 @@ function drawPlayed(b, c) {
         const im = r.art && picture(r.art, 300), side = Math.min(h, w * 0.3), m = clamp(h * 0.13, 2, 12), on = started && r.art && r.art === player.current, plays = on && player.playing;
         // under the pointer, and while it's on, the cover is the button
         if (on || (r.pull > 0.5 && r.art?.preview)) { ctx.fillStyle = on ? c[2] : front; ctx.fillRect(x, y, side, h); keySign(x + side / 2, y + h / 2, Math.min(side, h) * 0.27, plays, c[1]); } else if (im?.ok) crop(im.img, x, y, side, h); else { ctx.fillStyle = front; ctx.fillRect(x + m, y + m, side - 2 * m, h - 2 * m); }
-        row(r.title, x + side + m, y + m, broad(r.title, w - side - 2 * m - col, h - 2 * m), h - 2 * m, front, back, plays ? (j, n) => 1 + 1.4 * bins[Math.floor((j / n) * bins.length * 0.8)] : now && !still.matches ? (j) => 1 + 0.3 * Math.sin(performance.now() / 300 - j) : null, on ? player.time / player.length : 0, now ? c[0] : c[2]);
+        const tx = x + side + m, tw = broad(r.title, w - side - 2 * m - col, h - 2 * m), gone = on ? player.time / player.length : 0, swell = plays ? (j, n) => 1 + 1.4 * bins[Math.floor((j / n) * bins.length * 0.8)] : now && !still.matches ? (j) => 1 + 0.3 * Math.sin(performance.now() / 300 - j) : null;
+        row(r.title, tx, y + m, tw, h - 2 * m, front, back, swell, now ? 0 : gone, c[2]);
+        // on the white row light letters would get lost: there the row itself turns dark as far as the song is
+        if (now && gone > 0) { ctx.save(); ctx.beginPath(); ctx.rect(x + side, y, m + tw * gone, h); ctx.clip(); ctx.fillStyle = c[1]; ctx.fillRect(x, y, w, h); row(r.title, tx, y + m, tw, h - 2 * m, c[0], c[1], swell); ctx.restore(); }
     }
     ctx.restore();
 }
@@ -749,8 +739,7 @@ function drawPart(p, c, t) {
     ctx.save();
     ctx.beginPath(); ctx.rect(0, p.y0, W, p.y1 - p.y0); ctx.clip();
     ctx.fillStyle = c[0]; ctx.fillRect(0, p.y0, W, p.y1 - p.y0);
-    if (k === LIST && started) { const n = big[LIST].letters.length; drawWord(big[LIST], c, { to: player.time > 0 && !$('#plFilter').value ? (player.time / player.length) * n : -1, art: { ...p.word, show: 1 } }); } else if (k && k !== LOOK) drawWord(big[k], c);
-    if (k === LOOK) { drawLook(p, c); ctx.restore(); return; }
+    if (k === LIST && started) { const n = big[LIST].letters.length; drawWord(big[LIST], c, { to: player.time > 0 && !$('#plFilter').value ? (player.time / player.length) * n : -1, art: { ...p.word, show: 1 } }); } else if (k) drawWord(big[k], c);
     if (r > 0.01) {
         // below the word, and never over it while its letters are still on their way
         ctx.beginPath(); ctx.rect(0, Math.min(s.y, p.block.y) - cut / 2, W, H); ctx.clip();
@@ -781,67 +770,6 @@ function drawPart(p, c, t) {
         if (p.eye) drawEye(p.eye);
     }
     ctx.restore();
-}
-// ---- the pictures ----------------------------------------------------------------------------------------------
-// they have a canvas of their own, which lies over the sheet: it only has to be put in the right place
-
-const lookAt = $('#look'), hold = { down: 0, on: false, x: 0.5, y: 0.5, near: 0 };
-let look, lookSlow = 0, lookPace = 1 / 60, lookLast = 0, lookTurn = 0, lookSaid = '', lookWait = 0;
-function runLook(p, dt) {
-    // the real time since the last frame, however long it took: on a slow machine that's what counts
-    const clock_ = performance.now(), real = Math.min(0.4, (clock_ - lookLast) / 1000);
-    lookLast = clock_;
-    const x = p.at(LOOK);
-    // it gets ready when somebody is one page away
-    if (look === undefined && Math.abs(p.page - LOOK) < 2 && performance.now() > 1500) { look = makeLook(lookAt); if (look) look.show(0); }
-    const on = x && look && !look.lost() && x.block.h > 1;
-    if (!on) { if (lookSaid) { lookSaid = ''; lookAt.style.visibility = 'hidden'; } if (look && !x && look.pinned) look.pinned = false; return; }
-    const r = rest(LOOK).block, b = full(x.block, r), inside = over(x.block) && !still.matches;
-    hold.near += ((inside ? 1 : 0) - hold.near) * Math.min(1, dt * 6);
-    if (inside || hold.on) { hold.x = clamp((mouse.x - b.x) / b.w); hold.y = clamp(1 - (mouse.y - b.y) / b.h); }
-    if (hold.down && performance.now() - hold.down > 170) hold.on = true;
-    // without motion one picture is enough, until something changes. On a slow machine it gets coarser, then slower
-    const now = still.matches ? [W, H, dpr, look.now, look.wanted, hold.on, hold.on && hold.x, hold.on && hold.y].join() : '';
-    lookWait += real;
-    if (!still.matches || now !== look.shown || look.turn < 1 || look.lens > 0.01 || !look.drawn) if (!(lookTurn++ % (look.each || 1))) { look.draw({ w: r.w, h: r.h, dpr, dt: Math.min(0.4, lookWait), mouse: [hold.x, hold.y], near: hold.near, press: hold.on, beat: player.playing ? loud[0] : 0, level: player.playing ? calm[1] : 0, still: still.matches }); lookWait = 0; look.shown = now; }
-    if (!still.matches && x.o > 0.99 && look.drawn && look.at > 0.8 && !look.fixed) {
-        const k = 1 - Math.exp(-Math.min(real, 0.25) * 1.3);
-        lookSlow = mix(lookSlow, real > 0.024 ? 1 : 0, k); lookPace = mix(lookPace, real, k);
-        if (lookSlow > 0.7) {
-            lookSlow = 0;
-            // no faster than before, but steady: then the screen itself runs at 30 (a phone that saves power), and coarser is no use
-            if (look.before && lookPace < 0.037 && lookPace > look.before[0] * 0.92) { look.quality = look.before[1]; look.fixed = true; } else {
-                look.before = [lookPace, look.quality];
-                if (look.quality > 0.4) look.quality *= 0.75; else look.each = Math.min(3, (look.each || 1) + 1);
-            }
-        }
-    }
-    const said = [W, r.h, b.y.toFixed(1), x.block.y.toFixed(1), x.block.h.toFixed(1), look.drawn].join();
-    if (said === lookSaid) return;
-    lookSaid = said;
-    const s = lookAt.style;
-    s.width = `${r.w}px`; s.height = `${r.h}px`; s.transform = `translateY(${b.y.toFixed(1)}px)`; s.visibility = look.drawn ? 'visible' : 'hidden';
-    const top = x.block.y - b.y; s.clipPath = `inset(${top.toFixed(1)}px 0 ${Math.max(0, r.h - top - x.block.h).toFixed(1)}px 0)`;
-}
-const posters = {};
-function drawLook(p, c) {
-    const { col, block: b, r } = p, now = look ? (look.wanted >= 0 ? look.wanted : look.now) : lookPick;
-    // until the first one is there, and where there's no WebGL: a picture of the picture
-    if (!look?.drawn || look.lost()) { const img = posters[now] ||= Object.assign(new Image(), { src: lookFile(`${LOOKS[now].toLowerCase()}.jpg`), onload: () => { touched = performance.now(); } }); if (img.complete && img.naturalWidth) { const f = full(b, rest(LOOK).block); ctx.save(); ctx.beginPath(); ctx.rect(b.x, b.y, b.w, b.h); ctx.clip(); const z = Math.max(f.w / img.naturalWidth, f.h / img.naturalHeight), w = img.naturalWidth * z, h = img.naturalHeight * z; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, f.x + (f.w - w) / 2, f.y + (f.h - h) / 2, w, h); ctx.restore(); } }
-    if (r < 0.01) return;
-    if (drawLook.said !== now) { drawLook.said = now; LOOKS.forEach((_, i) => dom[`visuals.p${i}`].setAttribute('aria-pressed', String(i === now))); }
-    LOOKS.forEach((_, i) => {
-        const q = col[`p${i}`], on = i === now, word = extra.look[i];
-        drawWord(word, c, { fill: !on && pickPull[i] > 0.5 ? INKS[LIST][0] : c[1] });
-        if (!on) return;
-        // how long it's been there: the light part grows over the name
-        const f = !look || still.matches ? 1 : look.along, x = px(q.x), w = px(q.w * f);
-        ctx.save(); ctx.beginPath(); ctx.rect(x, q.y, w, q.h); ctx.clip();
-        ctx.fillStyle = c[1]; ctx.fillRect(q.x, q.y, q.w, q.h);
-        drawWord(word, [c[1], c[0], c[2]]);
-        ctx.restore();
-        ctx.fillStyle = c[1]; ctx.fillRect(q.x, q.y, q.w, 3); ctx.fillRect(q.x, q.y + q.h - 3, q.w, 3); ctx.fillRect(q.x + q.w - 3, q.y, 3, q.h);
-    });
 }
 // the window keeps its size while the page moves: more and more of it comes to light
 const full = (b, r) => box(b.x, b.y - (r.h - b.h) / 2, b.w, r.h);
@@ -881,11 +809,11 @@ function drawEye(e) {
     ctx.save();
     ctx.beginPath(); ctx.roundRect(clip.x, clip.y, clip.w, clip.h, e.round * Math.min(w, h) / 2); ctx.clip();
     const s = mind.state, tall = Math.max(2.02, 3.02 / (w / h)), char = mix(phone ? 3.6 : 4.6, clamp(Math.min(h / 74, w / 92), phone ? 4.6 : 6, 9.5), e.fly);
-    if (!(eyeTurn++ % eyeEach)) eye.draw({ w, h, dpr, char, ...s, view: [0, 0.03, tall] });
+    if (!(eyeTurn++ % eyeEach)) eye.draw({ w, h, dpr, char, ...s, view: [0, 0.03, tall], cold: smooth(e.fly) });
     eye.onto(ctx, x, y, w, h);
     ctx.restore();
 }
-const labels = ['', '', '@intodus', 'p@stole.cc', 'philnotx-web', '4 pictures', '', `${tracks.length} songs`];
+const labels = ['', '', '@intodus', 'p@stole.cc', 'philnotx-web', '', `${tracks.length} songs`];
 function drawTabs(p, t) {
     const own = INKS[HOME];
     if (p.away >= 1) { ctx.fillStyle = own[0]; const b = p.cells[0]; ctx.fillRect(b.x, 0, b.w + 1, bar); }
@@ -972,14 +900,6 @@ function aimPart(p, t, awayNow) {
     const { k, col, block: b, r } = p, live = [];
     const set = (word, list, text, roll, room, ride) => { if (text) { word.aim(list, text, roll, room, ride); live.push(word); } };
     reach[k] += (((HANDLE[k] ? over(col.name) : over(p.word)) ? 1 : 0) - reach[k]) * 0.16;
-    if (k === LOOK) {
-        LOOKS.forEach((name, i) => {
-            const b = col[`p${i}`], m = b.h * 0.2; pickPull[i] += ((over(b) ? 1 : 0) - pickPull[i]) * 0.16;
-            const swell = swellFor(t, i, pickPull[i], 0.3);
-            set(extra.look[i], setWord(name, b.x + m * 1.2, b.y + m, b.w - 2.4 * m, b.h - 2 * m, { max: cut, swell: (at, n) => swell(at, b.x + (b.w * (at + 0.5)) / n, b.y + b.h / 2) }), name, false, b);
-        });
-        return live;
-    }
     if (k) {
         const h = headline(k), beat = k === LIST && player.playing ? (i, x, y) => 1.5 * bins[(i * 5 + 3) % bins.length] - 0.3 : () => 0, swell = swellFor(t, k, over(p.word, cut) ? 1 : 0);
         set(big[k], fit(h.words, h.sep, p.word, phone ? 0.5 : 0.42, (i, x, y) => swell(i, x, y) + beat(i), big[k], rest(k).word), h.text, h.roll, p.word, 0.88);
@@ -1010,7 +930,7 @@ function aimPart(p, t, awayNow) {
 function frame(ms) {
     requestAnimationFrame(frame);
     // when nobody does anything the sheet only breathes: half the frames are enough for that
-    const busy = L?.at(LOOK) || player.playing || wipe || ms - mouse.at < 2500 || scrollY !== lastY || ms < 4000 || ms - touched < 2500;
+    const busy = player.playing || wipe || ms - mouse.at < 2500 || scrollY !== lastY || ms < 4000 || ms - touched < 2500;
     lastY = scrollY;
     if (!busy && (slow ^= 1)) return;
     const dt = clamp((ms - last) / 1000, 0.001, 0.05), t = ms / 1000;
@@ -1027,7 +947,7 @@ function frame(ms) {
     if (p.at(DISCORD) && !p.flies) p.at(DISCORD).eye = p.eye;
     for (const x of p.parts) live.push(...aimPart(x, t, p.away));
     // the words of the pages that are closed start over when they open again
-    for (const w of [...big, ...Object.values(extra).flat()]) if (live.includes(w)) w.step(dt); else if (w.text !== null) w.clear();
+    for (const w of [...big, ...Object.values(extra)]) if (live.includes(w)) w.step(dt); else if (w.text !== null) w.clear();
     // the logo and the tabs are always there. On a phone's bar the closed ones are a single letter
     const two = phone && p.e2 < 0.2, o = 1.5 - 0.5 * p.e2;
     const logo = (i, x, y) => swellFor(t, 0, over(p.cells[0]) ? (1 - p.e2) * pull[0] : 0)(i, x, y) * (i === 2 ? o : 1), one = phone ? 1 - smooth((p.e2 - 0.15) * 2.2) : 1;
@@ -1049,7 +969,6 @@ function frame(ms) {
     if (list) { const now = scrolled(); if (now.k === LIST) along = now.along; else if (!detour) along = 0; planRows(dt, list.block, along); [tiles.prev, tiles.play, tiles.next].forEach((s, i) => { const b = list.col.keys[i]; s.p = [b.x, b.y, b.w, b.h]; }); }
     if (list || old) songTime();
     if (old) planPlayed(old.block, dt); else playedRoom = null;
-    runLook(p, dt);
     lay(p);
     paintPage(p.page);
     if (wipe && (wipe.t += dt / 0.62) >= 1) wipe = null;
@@ -1118,16 +1037,6 @@ dom['playlist.word'].addEventListener('click', (e) => {
     player.seek((i + clamp((e.clientX - all[i].p[0]) / all[i].p[2])) / all.length);
 });
 dom['discord.block'].addEventListener('click', () => mind.poke());
-// the pictures: a click startles what's in them, holding on puts a magnifying glass there
-{
-    const b = dom['visuals.block'], up = (e) => { if (hold.down && !hold.on && e.type === 'pointerup') look?.poke(((e.clientX / W) * 2 - 1) * (W / rest(LOOK).block.h), 1 - ((e.clientY - bar) / rest(LOOK).block.h) * 2); hold.down = 0; hold.on = false; if (e.pointerType === 'touch') mouse.in = false; };
-    b.addEventListener('pointerdown', (e) => { if (e.button) return; mouse.x = e.clientX; mouse.y = e.clientY; hold.down = performance.now(); });
-    b.addEventListener('pointermove', (e) => { if (hold.down) { mouse.x = e.clientX; mouse.y = e.clientY; } });
-    for (const n of ['pointerup', 'pointercancel']) addEventListener(n, up);
-    b.addEventListener('touchmove', (e) => { if (hold.on) e.preventDefault(); }, { passive: false });
-    b.addEventListener('contextmenu', (e) => { if (hold.on) e.preventDefault(); });
-    LOOKS.forEach((_, i) => dom[`visuals.p${i}`].addEventListener('click', () => { lookPick = i; look?.show(i, true); touched = performance.now(); }));
-}
 // a click on a window: the tape jumps
 for (const k of [TELEGRAM, EMAIL, GITHUB, PLAYED, LIST]) (dom[`${ids[k]}.film`] || dom[`${ids[k]}.block`]).addEventListener('click', () => tapes?.poke(FILM[k]));
 $$('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
@@ -1262,4 +1171,4 @@ const from = ids.indexOf(location.hash.slice(1));
 if (from > 0) scrollTo(0, starts[from] + 1);
 requestAnimationFrame(frame);
 // for looking at it while it's being built
-if (/^(localhost|127\.)/.test(location.hostname)) { window.__pick = (q) => player.load(tracks.find((t) => t.title.toLowerCase().startsWith(q.toLowerCase())), false); window.__go = (k, a) => { lensMode = 'scroll'; scrollTo(0, starts[k] + holds[k] * a); }; window.__page = { get look() { return look; }, player, songs, mind, person, setDoing, get L() { return L; }, tabs, big, extra, loud, bins, tapes, askGitHub, get starts() { return starts; }, get holds() { return holds; }, scrolled, started() { started = true; setInks(inksOf(player.current), L?.at(LIST)?.word); makePrint(player.current, inksOf(player.current)); } }; }
+if (/^(localhost|127\.)/.test(location.hostname)) { window.__pick = (q) => player.load(tracks.find((t) => t.title.toLowerCase().startsWith(q.toLowerCase())), false); window.__go = (k, a) => { lensMode = 'scroll'; scrollTo(0, starts[k] + holds[k] * a); }; window.__page = { player, songs, mind, person, setDoing, get L() { return L; }, tabs, big, extra, loud, bins, tapes, askGitHub, get starts() { return starts; }, get holds() { return holds; }, scrolled, started() { started = true; setInks(inksOf(player.current), L?.at(LIST)?.word); makePrint(player.current, inksOf(player.current)); } }; }
