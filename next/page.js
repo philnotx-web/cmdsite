@@ -1,4 +1,4 @@
-// Seven pages, one grid. On each: its word across the top, a narrow column with the small print at the
+// Four pages, one grid. On each: its word across the top, a narrow column with the small print at the
 // left, one big block at the right (on a phone the three stand below each other), and one thing that
 // moves: the eye, or a film made of characters. Scrolling pushes the
 // next page up from below, on paper of its own colour, and presses the last one flat. The rows on the
@@ -23,16 +23,22 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const root = document.documentElement, still = matchMedia('(prefers-reduced-motion: reduce)');
 const PLAYLIST = window.STOLE_PLAYLIST, tracks = PLAYLIST.tracks;
-const HOME = 0, DISCORD = 1, TELEGRAM = 2, EMAIL = 3, GITHUB = 4, PLAYED = 5, LIST = 6, LAST = 6;
-const NAMES = ['STOLE.CC', 'DISCORD', 'TELEGRAM', 'EMAIL', 'GITHUB', 'RECENTLY PLAYED', 'PLAYLIST'], ALL = NAMES.length;
-// what's on in the window of each page (Discord has the eye), and the names to write to
-const FILM = { [HOME]: 'fire', [TELEGRAM]: 'riders', [EMAIL]: 'horses', [GITHUB]: 'city', [PLAYED]: 'pass', [LIST]: 'tunnel' };
-const HANDLE = { [TELEGRAM]: ['@INTO', 'DUS'], [EMAIL]: ['P@', 'STOLE', '.CC'], [GITHUB]: ['PHIL', 'NOTX', '-WEB'] };
+const HOME = 0, CONTACT = 1, PLAYED = 2, LIST = 3, LAST = 3;
+const NAMES = ['STOLE.CC', 'CONTACT', 'RECENTLY PLAYED', 'PLAYLIST'], ALL = NAMES.length;
+// what's on in the window of each page (the contacts have the eye)
+const FILM = { [HOME]: 'fire', [PLAYED]: 'pass', [LIST]: 'tunnel' };
+// the ways to reach me: a row each. Under the pointer it says who to write to, and the window shows its film
+const WAYS = [
+    { id: 'discord', word: ['DISCORD'], says: ['@PH1LV'], inks: ['#0a0614', '#a48bff', '#ffffff'], film: '' },
+    { id: 'telegram', word: ['TELEGRAM'], says: ['@INTO', 'DUS'], inks: ['#3fa9ff', '#030a12', '#ffffff'], film: 'riders' },
+    { id: 'email', word: ['EMAIL'], says: ['P@', 'STOLE', '.CC'], inks: ['#f3e6cf', '#0d0905', '#ffffff'], film: 'horses' },
+    { id: 'github', word: ['GITHUB'], says: ['PHIL', 'NOTX', '-WEB'], inks: ['#ff8ac4', '#12040b', '#ffffff'], film: 'city' },
+];
 const signs = (s) => plain(s.normalize('NFC').replace(/ᓚᘏᗢ/g, ` ${CAT} `).replace(/ᛪ/g, ` ${STAR} `)).replace(new RegExp(`[^A-ZÄÖÜ0-9 .,:;'"!?&+/()@$€${CAT}${STAR}-]`, 'g'), '').replace(/\s+/g, ' ').trim();
 // the name of the playlist: its little drawings are characters of this typeface
 const TITLE = (signs(PLAYLIST.name || '') || 'PLAYLIST').split(' ');
 // paper, ink, and a third colour. The playlist's page takes on those of the song once one plays
-const INKS = [['#ff3d22', '#0c0403', '#ffe9c9'], ['#a48bff', '#0a0614', '#ffffff'], ['#3fa9ff', '#030a12', '#ffffff'], ['#f3e6cf', '#0d0905', '#ffffff'], ['#ff8ac4', '#12040b', '#ffffff'], ['#c9ee3a', '#0a0c02', '#ffffff'], ['#ff9124', '#1a0c05', '#fffaf5']];
+const INKS = [['#ff3d22', '#0c0403', '#ffe9c9'], ['#a48bff', '#0a0614', '#ffffff'], ['#c9ee3a', '#0a0c02', '#ffffff'], ['#ff9124', '#1a0c05', '#fffaf5']];
 
 let toastTimer = 0;
 function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.add('is-on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('is-on'), 1900); }
@@ -200,10 +206,10 @@ function fit(words, sep, room, shape, swell, word, full = room) {
 
 const canvas = $('#sheet'), ctx = canvas.getContext('2d', { alpha: false });
 let W = 0, H = 0, dpr = 1, phone = false, cut = 12, edge = 12, ty = 17, bar = 50, sideW = 340, textH = 0;
-const HOLD = [0.3, 0.55, 0.45, 0.45, 0.45, 0.5, 0], MOVE = 0.8;   // how long a page stays and how long the change takes, in screens
+const HOLD = [0.3, 0.6, 0.5, 0], MOVE = 0.8;   // how long a page stays and how long the change takes, in screens
 let starts = [], holds = [], screenful = 0;
 function measure() {
-    const was = [W, H, dpr].join();
+    const was = [W, H, dpr].join(), stood = starts.length ? scrolled() : null, way = starts.join();
     // a phone's address bar comes and goes while you scroll: the stage follows it, the way through the page doesn't
     if (root.clientWidth !== W || !matchMedia('(pointer: coarse)').matches) screenful = innerHeight;
     W = root.clientWidth; H = innerHeight;
@@ -225,10 +231,12 @@ function measure() {
     starts = holds.map((h) => { const s = y; y += h + MOVE * screenful; return s; });
     $('#length').style.height = `${Math.round(y - MOVE * screenful + H)}px`;
     cuts.clear();
-    const b = rest(DISCORD).block;
+    // in a window of another size everything is somewhere else: stay on the same page
+    if (stood && way !== starts.join()) scrollTo({ top: stood.f > 0.5 ? starts[stood.k + 1] + 1 : starts[stood.k] + holds[stood.k] * stood.along + (stood.k ? 1 : 0), behavior: 'instant' });
+    const b = rest(CONTACT).block;
     eye?.room(Math.max(b.w, phone ? 0 : W * 0.4), Math.max(b.h, H * 0.6), dpr);
 }
-// 0 to 7: which page, how far to the next one, and how far through its stay
+// 0 to 3: which page, how far to the next one, and how far through its stay
 function scrolled() {
     const y = clamp(scrollY, 0, starts[LAST] + holds[LAST]);
     let k = LAST;
@@ -269,13 +277,16 @@ for (const e of ['touchend', 'touchcancel']) addEventListener(e, () => { held = 
 let songInks = INKS[LIST], wipe = null, started = false;
 const inksFor = (k) => (k === LIST ? songInks : INKS[k]);
 const tabs = NAMES.map(() => new Word()), big = NAMES.map(() => new Word());
-const extra = { clock: new Word(), status: new Word(), doing: new Word(), telegram: new Word(), email: new Word(), github: new Word(), none: new Word() };
+const extra = { clock: new Word(), status: new Word(), doing: new Word(), none: new Word() };
+for (const w of WAYS) Object.assign(w, { name: new Word(), pull: 0, at: null });
 const tiles = { prev: new Spring(box(0, 0, 0, 0)), play: new Spring(box(0, 0, 0, 0)), next: new Spring(box(0, 0, 0, 0)) };
 const mouse = { x: -1, y: -1, in: false, at: -1e5 };
-const zeros = () => NAMES.map(() => 0), pull = zeros(), reach = zeros(), loud = zeros(), calm = zeros().fill(0.3), tilePull = [0, 0, 0];
+const zeros = () => NAMES.map(() => 0), pull = zeros(), loud = zeros(), calm = zeros().fill(0.3), tilePull = [0, 0, 0];
 // the fire has the colours of the eye, a little darker in the middle so that the letters keep their edges
 const FIRE = HEAT.map((v, i) => (i < 9 ? v * 0.86 : v));
-const none = [false, false], glass = zeros();
+const none = [false, false], glass = {};
+// what's in the contacts' window: a film, or '' for the eye. The next one comes up over the last
+const pane = { now: '', was: '', t: 1, next: '', wait: 0, way: null };
 let L = null, bins = new Float32Array(48), tick = 0;
 let eyeEach = 1, eyeTurn = 0, eyeSlow = 0;   // on a slow machine the eye and the films skip frames, the rest stays smooth
 const copied = { discord: 0, telegram: 0, email: 0, github: 0 };
@@ -301,14 +312,14 @@ function paintPage(k) {
 
 // ---- plan: where everything belongs ------------------------------------------------------------------
 
-const RANGE = [[45, 95], [95, 190], [190, 480], [480, 1300], [1300, 2800], [2800, 5600], [5600, 12000]];  // hertz: which part of the music moves which tab
+const RANGE = [[45, 120], [120, 600], [600, 2800], [2800, 12000]];  // hertz: which part of the music moves which tab
 // a page gets the space between y0 and y1. While that's little, its word takes all of it; the column and
 // the block come up when there's nearly enough
 const late = (v) => smooth((v - 0.5) / 0.42);
 const wordShare = (k) => (k === HOME ? (phone ? 0.42 : 0.53) : phone ? 0.17 : H < 620 ? 0.22 : 0.29);
-// on a phone: how high the name is, and a window that isn't the main thing (a very small one has no room for it)
-const NAME_H = 112, band = () => (H < 620 ? -cut : Math.min(118, H * 0.14));
-const sideHeight = (k) => ({ [HOME]: textH + 62, [DISCORD]: 72 + cut + 84 + cut + 50, [TELEGRAM]: NAME_H + cut + 50, [EMAIL]: NAME_H * 1.25 + cut + 50, [GITHUB]: NAME_H * 1.25 + cut + 50, [PLAYED]: 48 + cut + 72 + 30 + (band() > 0 ? band() + cut : 0), [LIST]: 48 + cut + 84 + cut + 58 + band() + cut })[k];
+// on a phone: how high a way to reach me is, and a window that isn't the main thing (a very small one has no room for it)
+const WAY_H = () => (H < 620 ? 46 : 60), band = () => (H < 620 ? -cut : Math.min(118, H * 0.14));
+const sideHeight = (k) => ({ [HOME]: textH + 62, [CONTACT]: WAY_H() * 5 + cut * 4, [PLAYED]: 48 + cut + 72 + 30 + (band() > 0 ? band() + cut : 0), [LIST]: 48 + cut + 84 + cut + 58 + band() + cut })[k];
 function part(k, y0, y1) {
     const full = H - (k ? bar : 0), h = Math.max(0, y1 - y0), o = clamp(h / full), r = late(o), m = Math.min(edge, h * 0.12), x = edge, w = W - 2 * edge, foot = k === LIST ? (phone ? 24 : 26) : 0;
     const A = full - 2 * edge, low = A * (1 - wordShare(k)) - cut, room = Math.max(1, h - 2 * m);
@@ -316,12 +327,15 @@ function part(k, y0, y1) {
     if (phone) {
         const sh = sideHeight(k);
         // where somebody can be written to, what moves comes first and the buttons are at the thumb
-        const bh = Math.max(0, lh - (sh + cut) * r), first = k === DISCORD || !!HANDLE[k];
+        const bh = Math.max(0, lh - (sh + cut) * r), first = k === CONTACT;
         p.side = box(x, first ? y + bh + cut * r : y, w, sh * r);
         p.block = box(x, first ? y : y + (sh + cut) * r, w, bh);
     } else {
-        p.side = box(x, y, sideW, lh);
-        p.block = box(x + sideW + cut, y, w - sideW - cut, lh);
+        // the ways to reach me are what this page is for: their column is a broad one, and I'm under the window
+        const sw = k === CONTACT ? clamp(W * 0.4, 380, 60 * ty) : sideW, st = k === CONTACT ? clamp(low * 0.17, 54, 6.4 * ty) * r : 0;
+        p.side = box(x, y, sw, lh);
+        p.block = box(x + sw + cut, y, w - sw - cut, Math.max(0, lh - (st && st + cut * r)));
+        if (k === CONTACT) p.strip = box(x + sw + cut, y + lh - st, w - sw - cut, st);
     }
     p.foot = box(x, y + lh + 4, w, 20);
     return p;
@@ -365,12 +379,12 @@ function plan(t, dt) {
 
     // the eye: in the O of the logo, then on its way to the block of the next page
     // on its way to another page it just goes with the logo
-    const flies = s.k === HOME && s.n <= DISCORD, fly = flies ? smooth((away - 0.08) / 0.8) : 0;
+    const flies = s.k === HOME && s.n <= CONTACT, fly = flies ? smooth((away - 0.08) / 0.8) : 0;
     p.flies = s.k === HOME && (flies || away < 0.8);
     if (p.flies) {
-        const o = tabs[0].letters[2]?.p, from = o ? box(o[0], o[1], Math.max(1, o[2]), Math.max(1, o[3])) : p.logo, to = rest(DISCORD).block;
+        const o = tabs[0].letters[2]?.p, from = o ? box(o[0], o[1], Math.max(1, o[2]), Math.max(1, o[3])) : p.logo, to = rest(CONTACT).block;
         p.eye = { ...lerp(from, to, fly), round: 1 - fly, fly };
-    } else if (p.at(DISCORD)) { const b = p.at(DISCORD).block, r = rest(DISCORD).block; p.eye = { ...box(b.x, b.y - (r.h - b.h) / 2, b.w, r.h), clip: b, round: 0, fly: 1 }; }
+    } else if (p.at(CONTACT)) { const b = p.at(CONTACT).block, r = rest(CONTACT).block; p.eye = { ...box(b.x, b.y - (r.h - b.h) / 2, b.w, r.h), clip: b, round: 0, fly: 1 }; }
     return p;
 }
 
@@ -422,7 +436,7 @@ function planRows(dt, b, along) {
 // ---- recently played -------------------------------------------------------------------------------------
 
 let history = { recent: [], songs: [] }, live = null, played = [], playedSig = '';
-const findSong = makeFinder(tracks), pyRows = $('#pyRows');
+const findSong = makeFinder(tracks, new URL('../covers.json', import.meta.url).href), pyRows = $('#pyRows');
 function setPlayed(items) {
     const sig = JSON.stringify(items.map((i) => [i.title, i.artist, i.at, i.now])), count = new Map(), old = new Map(played.map((r) => [r.key, r]));
     if (sig === playedSig) return;
@@ -439,7 +453,7 @@ function setPlayed(items) {
             r.a.append(el('span', 'sr', `Play ${item.title} by `), r.who, r.when);
             r.a.addEventListener('click', () => playRow(mine));
             r.li.append(r.a);
-            r.found = findSong(item).then((t) => { if (t) { mine.art = t; inksOf(t); tellMini(); } return t; });
+            r.found = findSong(item, (t) => { mine.art = t; inksOf(t); tellMini(); touched = performance.now(); });
         }
         r.item = item;
         return r;
@@ -454,12 +468,12 @@ let playedRoom = null;
 async function playRow(r) {
     if (!r) return;
     if (started && r.art && r.art === player.current) { player.toggle(); return; }
-    const t = r.art || await r.found;
+    const t = r.art?.preview || r.art?.file ? r.art : await r.found;
     if (!t?.preview && !t?.file) { toast(`There’s no preview of ${r.item.title}`); return; }
     player.play(t, () => { const at = played.findIndex((x) => x.art === player.current); return at < 0 ? null : played.slice(at + 1).find((x) => x.art?.preview && x.art !== player.current)?.art; });
 }
 // the small player: what's on, or before anything was, the last song I heard
-const mini = () => (started ? player.current : played.find((r) => r.art)?.art);
+const mini = () => (started ? player.current : played.find((r) => r.art?.id)?.art);
 function tellMini() {
     const t = mini(), key = $('#mKey');
     dom['played.mini'].hidden = !t;
@@ -520,22 +534,23 @@ function column(p) {
         c.text = box(s.x, s.y, w - (phone ? 0 : ty), null);
         c.clock = phone ? down(low - h, h, 0, w - 86) : down(low - h, h);
         c.place = phone ? down(low - h, h, w - 78, 78) : down(low - h - 1.75 * ty, 1.5 * ty);
-    } else if (p.k === DISCORD) {
-        const head = phone ? 72 : clamp(low * 0.17, 60, 6.4 * ty), acts = line + 2, y = head + cut, mid = low - head - acts - 2 * cut;
-        c.head = down(0, head);
-        c.acts = down(low - acts, acts);
-        if (phone) { const a = person.doing ? w * 0.36 : w; c.status = down(y, mid, 0, a); c.doing = down(y, mid, a + cut, w - a - cut); } else { const a = person.doing ? clamp(mid * 0.32, 50, 190) : mid; c.status = down(y, a); c.doing = down(y + a + cut, mid - a - cut); }
-        c.head.side = head;
-    } else if (HANDLE[p.k]) {
-        // the name, a code for the phone (or what happened on GitHub), and the two things to do
-        const acts = line + 2, room = low - acts - cut;
-        c.acts = down(low - acts, acts);
-        if (phone) c.name = down(0, room);
-        else {
-            const side = Math.min(w * 0.68, room * 0.46), more = side > 96 && (p.k !== GITHUB || !!days);
-            c.name = down(0, more ? room - side - cut * 1.6 : room);
-            if (more) { const y = room - side - cut * 0.2, wide = p.k === GITHUB ? w : side; c[p.k === GITHUB ? 'days' : 'qr'] = down(y, side, 0, wide); if (p.k !== GITHUB) c.text = down(y, side, side + cut, w - side - cut); else { c.days.h -= 1.9 * ty; c.text = down(y + side - 1.5 * ty, 1.5 * ty); } }
-        }
+    } else if (p.k === CONTACT) {
+        // the ways to reach me, a row each, and me: who, and what I'm doing
+        const st = phone ? down(0, WAY_H()) : p.strip, list = phone ? box(s.x, st.y + st.h + cut, w, low - st.h - cut) : box(s.x, s.y, w, p.low), g = phone ? cut : cut * 0.8, a = person.doing;
+        const hw = phone ? st.w * (W < 360 ? 0.75 : 0.66) : Math.min(st.w * 0.56, st.h + 15 * ty);
+        c.head = box(st.x, st.y, hw, st.h);
+        c[a ? 'doing' : 'status'] = box(st.x + hw + cut, st.y, st.w - hw - cut, st.h);
+        const grown = WAYS.map((x) => 1 + 0.32 * x.pull), sum = grown.reduce((v, x) => v + x, 0), all = list.h - 3 * g;
+        let y = list.y;
+        WAYS.forEach((x, i) => {
+            const b = box(list.x, y, w, (all * grown[i]) / sum), m = clamp(all * 0.028, 6, 14), tight = phone || all / 4 < 4.9 * ty + 34, cw = phone ? 56 : 4.6 * ty, room = phone ? 104 : 8 * ty;
+            y += b.h + g;
+            x.at = b;
+            x.tight = tight;
+            x.room = box(b.x + m, b.y + m, b.w - room - 3 * m - (tight ? cw + m : 0), Math.max(0, b.h - 2 * m));
+            c[x.id] = b;
+            c[`${x.id}-copy`] = tight ? box(b.x + b.w - m - cw, b.y + m, cw, Math.max(0, b.h - 2 * m)) : box(b.x + b.w - m - cw, b.y + b.h - m - 2.3 * ty, cw, 2.3 * ty);
+        });
     } else if (p.k === PLAYED) {
         // searching, the film, and under it the small player
         const more = phone ? 0 : line + ($('#pyAlso').childElementCount ? 4.4 * ty : cut), h = phone ? 72 : clamp(low * 0.17, 74, 6 * ty), foot = phone ? 0 : 2 * ty, y = low - foot - h, film = y - more - cut;
@@ -563,10 +578,10 @@ function column(p) {
 
 // the two codes, for a phone in front of the screen: a row is a number, a bit is a square
 const CODES = {
-    [TELEGRAM]: '1fcfc7f 1053541 175b15d 1759b5d 174155d 104d441 1fd557f 12500 1056fce 160521e 4fea8b 1913729 12f6d41 1b31b22 16fcfbb 1325ded 144d5f4 18110 1fc5d51 1046711 174a3f7 1745ac3 1748d0d 10459f1 1fd7b49',
-    [EMAIL]: '1fd6a7f 105a941 174935d 175765d 174f75d 104c841 1fd557f 18200 16e194b 934dac 149898 131e2ee 1a4d4cd 12767f 96a8a6 1406743 dd5fd 1c51d 1fdcd5b 105ef18 1744df0 175c2f7 17587fe 104fcf4 1fde097',
+    telegram: '1fcfc7f 1053541 175b15d 1759b5d 174155d 104d441 1fd557f 12500 1056fce 160521e 4fea8b 1913729 12f6d41 1b31b22 16fcfbb 1325ded 144d5f4 18110 1fc5d51 1046711 174a3f7 1745ac3 1748d0d 10459f1 1fd7b49',
+    email: '1fd6a7f 105a941 174935d 175765d 174f75d 104c841 1fd557f 18200 16e194b 934dac 149898 131e2ee 1a4d4cd 12767f 96a8a6 1406743 dd5fd 1c51d 1fdcd5b 105ef18 1744df0 175c2f7 17587fe 104fcf4 1fde097',
 };
-for (const k of [TELEGRAM, EMAIL]) CODES[k] = CODES[k].split(' ').map((r) => parseInt(r, 16));
+for (const k of ['telegram', 'email']) CODES[k] = CODES[k].split(' ').map((r) => parseInt(r, 16));
 function drawCode(k, b, c) {
     // whole pixels, or there'd be hairlines between the squares
     const m = Math.floor((b.w * dpr) / 28) / dpr, x0 = px(b.x + m), y0 = px(b.y + m);
@@ -596,9 +611,9 @@ async function askGitHub() {
         }
         tellGitHub();
         touched = performance.now();
-    } catch { /* no answer: then the page is only the name and the film */ }
+    } catch { /* no answer: then there's only the name and the film */ }
 }
-function tellGitHub() { if (days) $('#ghMeta').textContent = `Last push ${ago(days.last)}`; }
+function tellGitHub() { if (days) $('#ghMeta').textContent = `pushed ${ago(days.last)}`; }
 function drawDays(b, c) {
     if (!days || b.h < 40) return;
     const gap = 3, side = Math.floor((b.h - 6 * gap) / 7), n = Math.floor((b.w + gap) / (side + gap)), today = Math.floor((Date.now() - days.start) / 864e5), first = Math.floor(days.list.length / 7) - n;
@@ -715,9 +730,12 @@ function drawPlayed(b, c) {
         const [x, y, w, h] = r.s.p, now = r.item.now, back = now ? c[2] : c[1], front = now ? c[1] : c[0];
         if (h < 2) continue;
         ctx.fillStyle = back; ctx.fillRect(x, y, w, h);
-        const im = r.art && picture(r.art, 300), side = Math.min(h, w * 0.3), m = clamp(h * 0.13, 2, 12), on = started && r.art && r.art === player.current, plays = on && player.playing;
+        const im = r.art && picture(r.art, 300), m = clamp(h * 0.13, 2, 12), on = started && r.art && r.art === player.current, plays = on && player.playing, sign = on || (r.pull > 0.5 && r.art?.preview);
+        // a row without a cover starts with its title; the cover makes room for itself when it's there
+        r.cover = mix(r.cover || 0, im?.ok || sign ? 1 : 0, still.matches ? 1 : Math.min(1, step * 14));
+        const side = Math.min(h, w * 0.3) * (r.cover > 0.995 ? 1 : r.cover);
         // under the pointer, and while it's on, the cover is the button
-        if (on || (r.pull > 0.5 && r.art?.preview)) { ctx.fillStyle = on ? c[2] : front; ctx.fillRect(x, y, side, h); keySign(x + side / 2, y + h / 2, Math.min(side, h) * 0.27, plays, c[1]); } else if (im?.ok) crop(im.img, x, y, side, h); else { ctx.fillStyle = front; ctx.fillRect(x + m, y + m, side - 2 * m, h - 2 * m); }
+        if (side < 1) { /* nothing yet */ } else if (on || (r.pull > 0.5 && r.art?.preview)) { ctx.fillStyle = on ? c[2] : front; ctx.fillRect(x, y, side, h); keySign(x + side / 2, y + h / 2, Math.min(side, h) * 0.27, plays, c[1]); } else if (im?.ok) crop(im.img, x, y, side, h);
         const tx = x + side + m, tw = broad(r.title, w - side - 2 * m - col, h - 2 * m), gone = on ? player.time / player.length : 0, swell = plays ? (j, n) => 1 + 1.4 * bins[Math.floor((j / n) * bins.length * 0.8)] : now && !still.matches ? (j) => 1 + 0.3 * Math.sin(performance.now() / 300 - j) : null;
         row(r.title, tx, y + m, tw, h - 2 * m, front, back, swell, now ? 0 : gone, c[2]);
         // on the white row light letters would get lost: there the row itself turns dark as far as the song is
@@ -744,22 +762,19 @@ function drawPart(p, c, t) {
         // below the word, and never over it while its letters are still on their way
         ctx.beginPath(); ctx.rect(0, Math.min(s.y, p.block.y) - cut / 2, W, H); ctx.clip();
         if (k === HOME) drawWord(extra.clock, c);
-        if (k === DISCORD) {
-            drawWord(extra.status, c);
+        if (k === CONTACT) {
+            for (const x of WAYS) { const b = x.at; ctx.fillStyle = x.inks[0]; ctx.fillRect(b.x, b.y, b.w, b.h); drawWord(x.name, x.inks); }
             const a = person.doing, b = col.doing;
             if (a) {
                 ctx.fillStyle = c[1]; ctx.fillRect(b.x, b.y, b.w, b.h);
                 const im = a.art && a.art();
-                if (im?.ok) crop(im.img, b.x, b.y, col.artW, col.artH);
+                if (im?.ok) crop(im.img, b.x, b.y, col.artW, b.h);
                 drawWord(extra.doing, [c[1], c[0], c[2]]);
-                if (a.end && !phone) { const f = clamp((Date.now() - a.start) / (a.end - a.start)), h = 6, m = 12, y = b.y + b.h - m - h; ctx.fillStyle = c[0]; ctx.globalAlpha = 0.3; ctx.fillRect(b.x + m, y, b.w - 2 * m, h); ctx.globalAlpha = 1; ctx.fillRect(b.x + m, y, (b.w - 2 * m) * f, h); }
-            }
-            if (!eye) slab(p.block, extra.none, c);
+                if (a.end) { const f = clamp((Date.now() - a.start) / (a.end - a.start)), h = 5; ctx.fillStyle = c[0]; ctx.fillRect(b.x + col.artW, b.y + b.h - h, (b.w - col.artW) * f, h); }
+            } else drawWord(extra.status, c);
+            drawPane(p, c);
         }
-        if (col.qr) drawCode(k, col.qr, c);
-        if (col.days) drawDays(col.days, c);
-        if (HANDLE[k]) { drawWord(extra[ids[k]], c, { fill: reach[k] > 0.5 ? c[2] : c[1] }); drawFilm(k, p.block, full(p.block, rest(k).block), c); }
-        if (col.film) { const f = col.film, b = { ...f, h: Math.min(f.h, s.y + s.h - f.y) }; drawFilm(k, b, f, c); }
+        if (col.film) { const f = col.film, b = { ...f, h: Math.min(f.h, s.y + s.h - f.y) }; drawFilm(FILM[k], b, f, c); }
         if (k === PLAYED) { if (none[1]) slab(p.block, extra.none, c); else drawPlayed(p.block, c); }
         if (k === LIST) {
             if (none[0]) slab(p.block, extra.none, c); else drawRows(p.block, c, t);
@@ -767,36 +782,54 @@ function drawPart(p, c, t) {
             if (b.h > 1) { ctx.fillStyle = c[1]; ctx.fillRect(b.x, b.y, b.w, b.h); if (im?.ok) crop(im.img, b.x, b.y, b.w, b.h); }
             drawTile(tiles.prev, 'prev', c); drawTile(tiles.play, 'play', c); drawTile(tiles.next, 'next', c);
         }
-        if (p.eye) drawEye(p.eye);
     }
     ctx.restore();
 }
 // the window keeps its size while the page moves: more and more of it comes to light
 const full = (b, r) => box(b.x, b.y - (r.h - b.h) / 2, b.w, r.h);
 let step = 0.016;
+// the contacts' window: the eye, or the film of the row under the pointer with something of use in the corner
+function drawPane(p, c) {
+    const b = p.block, e = still.matches ? 1 : 1 - (1 - clamp(pane.t)) ** 3, show = (film) => {
+        if (film) drawFilm(film, b, full(b, rest(CONTACT).block), WAYS.find((x) => x.film === film).inks);
+        else if (!eye) slab(b, extra.none, c); else if (p.eye) drawEye(p.eye);
+    };
+    if (e < 1) show(pane.was);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(b.x, b.y + b.h * (1 - e), b.w, b.h * e); ctx.clip();
+    show(pane.now);
+    const x = pane.now && WAYS.find((w) => w.film === pane.now), size = Math.min(b.h * 0.42, b.w * 0.3, 11 * ty);
+    if (x && size > 84 && (CODES[x.id] || days)) {
+        // for a phone in front of the screen, or what happened on GitHub: a corner of paper
+        const w = CODES[x.id] ? size : Math.min(b.w - 2 * cut, size * 2.6), y = b.y + b.h - size + (1 - e) * size;
+        ctx.fillStyle = x.inks[0]; ctx.fillRect(b.x + b.w - w, y, w, size);
+        if (CODES[x.id]) drawCode(x.id, box(b.x + b.w - w, y, w, size), x.inks); else drawDays(pad(box(b.x + b.w - w, y, w, size), size * 0.09), x.inks);
+    }
+    ctx.restore();
+}
 // without WebGL: one picture of the film, in the page's two colours and with lines across
 const stills = {};
-function drawStill(k, clip, b, c) {
-    const img = stills[k] ||= Object.assign(new Image(), { src: tapeAt(`${FILM[k]}.jpg`), onload: () => { touched = performance.now(); } });
+function drawStill(id, clip, b, c) {
+    const img = stills[id] ||= Object.assign(new Image(), { src: tapeAt(`${id}.jpg`), onload: () => { touched = performance.now(); } });
     ctx.save();
     ctx.beginPath(); ctx.rect(clip.x, clip.y, clip.w, clip.h); ctx.clip();
     ctx.fillStyle = c[1]; ctx.fillRect(b.x, b.y, b.w, b.h);
     if (img.complete && img.naturalWidth) {
         const z = Math.max(b.w / img.naturalWidth, b.h / img.naturalHeight), w = img.naturalWidth * z, h = img.naturalHeight * z, all = (how, color) => { ctx.globalCompositeOperation = how; ctx.fillStyle = color; ctx.fillRect(b.x, b.y, b.w, b.h); };
         ctx.drawImage(img, b.x + (b.w - w) / 2, b.y + (b.h - h) / 2, w, h);
-        if (k === EMAIL) all('difference', '#fff');
+        if (id === 'horses') all('difference', '#fff');
         all('saturation', '#888'); all('color-burn', '#999'); all('multiply', c[0]); all('lighten', c[1]);
         ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = c[1];
         for (let y = b.y; y < b.y + b.h; y += 4) ctx.fillRect(b.x, y, b.w, 1.5);
     }
     ctx.restore();
 }
-function drawFilm(k, clip, b, c, { char = 0, heat = null, edge = 1, alpha = 1 } = {}) {
+function drawFilm(id, clip, b, c, { char = 0, heat = null, edge = 1, alpha = 1 } = {}) {
     if (clip.w < 2 || clip.h < 2) return;
     const x = px(b.x), y = px(b.y), w = px(b.x + b.w) - x, h = px(b.y + b.h) - y, near = over(clip) && !still.matches;
-    if (!tapes || tapes.lost()) { drawStill(k, clip, box(x, y, w, h), c); return; }
-    glass[k] += ((near ? 1 : 0) - glass[k]) * 0.12;
-    tapes.draw(FILM[k], { w, h, dpr, char: char || clamp(w / 150, phone ? 4.4 : 4.6, 6.4), time: performance.now() / 1000, dt: step, inks: c, heat, edge, lamp: [(mouse.x - x) / w, 1 - (mouse.y - y) / h, glass[k]], beat: player.playing ? loud[k === LIST ? 0 : 1] : 0, still: still.matches, each: eyeEach });
+    if (!tapes || tapes.lost()) { drawStill(id, clip, box(x, y, w, h), c); return; }
+    glass[id] = mix(glass[id] || 0, near ? 1 : 0, 0.12);
+    tapes.draw(id, { w, h, dpr, char: char || clamp(w / 150, phone ? 4.4 : 4.6, 6.4), time: performance.now() / 1000, dt: step, inks: c, heat, edge, lamp: [(mouse.x - x) / w, 1 - (mouse.y - y) / h, glass[id]], beat: player.playing ? loud[id === 'tunnel' ? 0 : 1] : 0, still: still.matches, each: eyeEach });
     ctx.save();
     ctx.beginPath(); ctx.rect(clip.x, clip.y, clip.w, clip.h); ctx.clip();
     ctx.globalAlpha = alpha;
@@ -813,12 +846,12 @@ function drawEye(e) {
     eye.onto(ctx, x, y, w, h);
     ctx.restore();
 }
-const labels = ['', '', '@intodus', 'p@stole.cc', 'philnotx-web', '', `${tracks.length} songs`];
+const labels = ['', '', '', `${tracks.length} songs`];
 function drawTabs(p, t) {
     const own = INKS[HOME];
     if (p.away >= 1) { ctx.fillStyle = own[0]; const b = p.cells[0]; ctx.fillRect(b.x, 0, b.w + 1, bar); }
     const lit = tapes ? 1 - smooth((p.e2 - 0.1) / 0.5) : 0;
-    drawWord(tabs[0], own, lit > 0.01 ? { film: () => drawFilm(HOME, box(0, 0, W, H), p.logo, own, { alpha: lit, heat: FIRE, edge: 0.4, char: phone ? 4.4 : 5.2 }), but: 2 } : {});
+    drawWord(tabs[0], own, lit > 0.01 ? { film: () => drawFilm(FILM[HOME], box(0, 0, W, H), p.logo, own, { alpha: lit, heat: FIRE, edge: 0.4, char: phone ? 4.4 : 5.2 }), but: 2 } : {});
     ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
     for (let k = 1; k < ALL; k++) {
         const b = p.cells[k], c = inksFor(k), x = px(b.x), w = px(b.x + b.w) - x, y = px(b.y), h = px(b.y + b.h) - y;
@@ -874,6 +907,7 @@ function lay(p) {
         if (dom[`${id}.block`]) put(dom[`${id}.block`], x.block);
         if (dom[`${id}.word`]) put(dom[`${id}.word`], x.word);
         if (dom[`${id}.foot`]) put(dom[`${id}.foot`], x.foot);
+        if (k === CONTACT) { put(dom['contact.head'], c.head); put(dom['contact.words'], c.words || null); for (const w of WAYS) if (w.shown !== w.tight) { w.shown = w.tight; w.link.classList.toggle('is-tight', w.tight); } }
         if (k === LIST) { put(seekIn, x.word); c.keys.forEach((b, i) => put(keys[i], b)); }
         if (k === PLAYED) {
             const wide = phone ? 112 : ty * 10.5;
@@ -899,7 +933,6 @@ function headline(k) {
 function aimPart(p, t, awayNow) {
     const { k, col, block: b, r } = p, live = [];
     const set = (word, list, text, roll, room, ride) => { if (text) { word.aim(list, text, roll, room, ride); live.push(word); } };
-    reach[k] += (((HANDLE[k] ? over(col.name) : over(p.word)) ? 1 : 0) - reach[k]) * 0.16;
     if (k) {
         const h = headline(k), beat = k === LIST && player.playing ? (i, x, y) => 1.5 * bins[(i * 5 + 3) % bins.length] - 0.3 : () => 0, swell = swellFor(t, k, over(p.word, cut) ? 1 : 0);
         set(big[k], fit(h.words, h.sep, p.word, phone ? 0.5 : 0.42, (i, x, y) => swell(i, x, y) + beat(i), big[k], rest(k).word), h.text, h.roll, p.word, 0.88);
@@ -907,25 +940,36 @@ function aimPart(p, t, awayNow) {
     if (k === HOME) {
         const c = col.clock, up = 1 - smooth(awayNow * 5);
         if (up > 0.02) set(extra.clock, setWord(clockText, c.x, c.y + c.h * (1 - up), c.w, c.h * up, { max: cut, swell: (i) => (i > 5 && !still.matches ? 1 + 0.7 * Math.exp(-(t - tick) * 5) : 1) }), clockText.replace(/\d/g, '0'), false, c);
-    } else if (k === DISCORD) {
-        const said = copied.discord > last ? 'COPIED' : (STATUS[person.status] || '').toUpperCase(), a = person.doing;
-        if (said) set(extra.status, fit(SAID[said] || said.split(' '), SAID[said] ? '' : ' ', col.status, phone ? 0.5 : 0.8, swellFor(t, 2, over(col.status) ? 1 : 0), extra.status), said, true, col.status);
+    } else if (k === CONTACT) {
+        WAYS.forEach((x, i) => {
+            const words = copied[x.id] > last ? ['CO', 'PIED'] : x === pane.way ? x.says : x.word;
+            set(x.name, fit(words, '', x.room, phone ? 0.5 : 0.62, swellFor(t, i + 1, x.pull), x.name), words.join(''), true, x.room);
+        });
+        const said = (STATUS[person.status] || '').toUpperCase(), a = person.doing;
         if (a) {
-            const d = col.doing, m = phone ? 8 : 12, im = a.art && a.art(), art = im?.ok ? Math.min(d.h, d.w * (phone ? 0.32 : 0.42)) : 0, text = phone ? 24 : 2.8 * ty, foot = phone ? 3 : a.end ? 26 : 10;
-            const nameH = d.h - text - foot - 1.6 * m;
-            col.artW = art; col.artH = phone ? d.h : Math.min(art, nameH + m * 1.4);
-            col.words = box(d.x + (phone ? art : 0) + m, d.y + d.h - text - foot, d.w - (phone ? art : 0) - 2 * m, text);
-            set(extra.doing, fit(a.words, ' ', box(d.x + art + m, d.y + m, d.w - art - 2 * m, nameH), 0.6, null, extra.doing), a.words.join(' '), true, d);
-        }
+            const d = col.doing, m = phone ? 7 : 10, im = a.art && a.art(), art = im?.ok ? Math.min(d.h, d.w * 0.4) : 0, text = phone ? 0 : Math.min(15 * ty, (d.w - art) * 0.46), end = a.end ? 5 : 0;
+            col.artW = art;
+            if (text) col.words = box(d.x + d.w - text, d.y, text - m, d.h - end);
+            set(extra.doing, fit(a.words, ' ', box(d.x + art + m, d.y + m, d.w - art - text - 2 * m, d.h - 2 * m - end), 0.6, null, extra.doing), a.words.join(' '), true, d);
+        } else if (said) set(extra.status, fit(SAID[said] && !phone ? [said] : SAID[said] || said.split(' '), SAID[said] ? '' : ' ', col.status, phone ? 0.5 : 0.8, swellFor(t, 2, over(col.status) ? 1 : 0), extra.status), said, true, col.status);
         if (!eye) set(extra.none, fit(['@PH1LV'], '', pad(b, cut * 1.5), 0.5, swellFor(t, 1, 0)), '@PH1LV', true, b);
-    } else if (HANDLE[k]) {
-        const id = ids[k], words = copied[id] > last ? ['CO', 'PIED'] : HANDLE[k], word = extra[id];
-        set(word, fit(words, '', col.name, phone ? 0.5 : 0.62, swellFor(t, k + 1, over(col.name) ? 1 : 0), word), words.join(''), true, col.name);
     } else {
         const i = k === PLAYED ? 1 : 0;
         if (none[i]) set(extra.none, fit(['NO', 'SUCH', 'SONG'], ' ', pad(b, cut * 1.6), 0.6, swellFor(t, k, over(b) ? 1 : 0), extra.none), 'NO SUCH SONG', true, b);
     }
     return live;
+}
+// which way to reach me is under the pointer, or has the keyboard, and what that puts in the window
+function aimWays(p, dt) {
+    const x = p.at(CONTACT), there = x && x.o > 0.9 && x.r > 0.9, on = there ? WAYS.find((w) => w.at && over(w.at, cut * 0.4)) || WAYS.find((w) => w.keyed) : null, film = on?.film || '';
+    pane.way = on || null;
+    for (const w of WAYS) w.pull = mix(w.pull, w === on ? 1 : 0, still.matches ? 1 : Math.min(1, dt * 11));
+    // not for a pointer that's only passing by
+    if (film !== pane.next) { pane.next = film; pane.wait = 0.09; }
+    pane.wait -= dt;
+    if (pane.next !== pane.now && pane.wait <= 0 && pane.t >= 1) { pane.was = pane.now; pane.now = pane.next; pane.t = 0; if (!pane.now) mind.poke(); }
+    if (pane.t < 1) pane.t += dt / 0.42;
+    if (!x) { pane.now = pane.was = pane.next = ''; pane.t = 1; }
 }
 function frame(ms) {
     requestAnimationFrame(frame);
@@ -940,14 +984,17 @@ function frame(ms) {
     const now = clockFmt.format(new Date());
     if (now !== clockText) { clockText = now; tick = t; $('#clock').textContent = now; tellDoing(); }
     const p = plan(t, dt), live = [];
+    aimWays(p, dt);
     for (const x of p.parts) x.col = column(x);
     L = p;
-    if (tapes) { const films = (list) => list.map((k) => FILM[k]).filter(Boolean), open = p.parts.map((x) => x.k); tapes.run(films(open), ms > 1200 ? films([p.page - 1, p.page, p.page + 1]) : [], still.matches); }
-    if (!asked && p.page >= TELEGRAM) askGitHub();
-    if (p.at(DISCORD) && !p.flies) p.at(DISCORD).eye = p.eye;
+    if (tapes) { const films = (list) => list.map((k) => FILM[k]).filter(Boolean), open = films(p.parts.map((x) => x.k)), ways = p.page === CONTACT && p.at(CONTACT); if (ways && pane.now) open.push(pane.now); if (ways && pane.t < 1 && pane.was) open.push(pane.was);
+        // the films of the contacts are only for somebody with a pointer
+        tapes.run(open, ms > 1200 ? [...films([p.page - 1, p.page, p.page + 1]), ...(ways && (mouse.in || pane.way) ? WAYS.map((x) => x.film).filter(Boolean) : [])] : [], still.matches); }
+    if (!asked && p.page === CONTACT) askGitHub();
+    if (p.at(CONTACT) && !p.flies) p.at(CONTACT).eye = p.eye;
     for (const x of p.parts) live.push(...aimPart(x, t, p.away));
     // the words of the pages that are closed start over when they open again
-    for (const w of [...big, ...Object.values(extra)]) if (live.includes(w)) w.step(dt); else if (w.text !== null) w.clear();
+    for (const w of [...big, ...Object.values(extra), ...WAYS.map((x) => x.name)]) if (live.includes(w)) w.step(dt); else if (w.text !== null) w.clear();
     // the logo and the tabs are always there. On a phone's bar the closed ones are a single letter
     const two = phone && p.e2 < 0.2, o = 1.5 - 0.5 * p.e2;
     const logo = (i, x, y) => swellFor(t, 0, over(p.cells[0]) ? (1 - p.e2) * pull[0] : 0)(i, x, y) * (i === 2 ? o : 1), one = phone ? 1 - smooth((p.e2 - 0.15) * 2.2) : 1;
@@ -1016,7 +1063,7 @@ vol.value = player.volume; paintVol();
 vol.addEventListener('input', () => { player.volume = +vol.value; paintVol(); });
 seekIn.addEventListener('input', () => player.seek(seekIn.value / 1000));
 $('#mBar').addEventListener('input', (e) => { if (started) player.seek(e.target.value / 1000); });
-$('#mKey').addEventListener('click', () => { if (started) player.toggle(); else playRow(played.find((r) => r.art)); });
+$('#mKey').addEventListener('click', () => { if (started) player.toggle(); else playRow(played.find((r) => r.art?.id)); });
 
 const isOpen = (k) => { const s = scrolled(); return s.k === k && !s.raw; };
 const listAlong = () => { const vis = songs.filter((s) => s.want), i = vis.findIndex((s) => s.t === player.current); return started && i >= 0 ? (i + 0.5) / vis.length : 0; };
@@ -1036,9 +1083,17 @@ dom['playlist.word'].addEventListener('click', (e) => {
     if (!player.playing) player.toggle();
     player.seek((i + clamp((e.clientX - all[i].p[0]) / all[i].p[2])) / all.length);
 });
-dom['discord.block'].addEventListener('click', () => mind.poke());
-// a click on a window: the tape jumps
-for (const k of [TELEGRAM, EMAIL, GITHUB, PLAYED, LIST]) (dom[`${ids[k]}.film`] || dom[`${ids[k]}.block`]).addEventListener('click', () => tapes?.poke(FILM[k]));
+// a click on a window: the eye is startled, a tape jumps
+dom['contact.block'].addEventListener('click', () => { if (pane.now) tapes?.poke(pane.now); else mind.poke(); });
+for (const k of [PLAYED, LIST]) dom[`${ids[k]}.film`].addEventListener('click', () => tapes?.poke(FILM[k]));
+for (const w of WAYS) {
+    w.link = dom[`contact.${w.id}`];
+    for (const e of [w.link, dom[`contact.${w.id}-copy`]]) {
+        e.style.setProperty('--paper', w.inks[0]); e.style.setProperty('--ink', w.inks[1]);
+        e.addEventListener('focus', () => { w.keyed = e.matches(':focus-visible'); touched = performance.now(); });
+        e.addEventListener('blur', () => { w.keyed = false; });
+    }
+}
 $$('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
     const text = b.dataset.copy;
     try { await navigator.clipboard.writeText(text); copied[b.dataset.of] = performance.now() + 1500; touched = performance.now(); toast(`${text.replace('https://', '')} copied`); } catch { toast(text); }
@@ -1094,7 +1149,7 @@ $$('.find input').forEach((f) => f.addEventListener('keydown', (e) => { if (e.ke
 addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || (/INPUT|TEXTAREA/.test(e.target.tagName) && e.target.type !== 'range')) return;
     const onKey = e.target.closest?.('button, a, [role="listbox"]'), ranged = e.target.type === 'range', s = scrolled();
-    if ((e.key === ' ' && !onKey) || e.key === 'k') { e.preventDefault(); player.toggle(); } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !ranged) { const to = clamp((goal >= 0 ? goal : Math.round(s.q)) + (e.key === 'ArrowRight' ? 1 : -1), 0, LAST); open(to); } else if (e.key === 'n') player.next(); else if (e.key === 'p') player.prev(); else if (e.key === 'l') player.seek((player.time + 5) / player.length); else if (e.key === 'j') player.seek((player.time - 5) / player.length); else if (/^[1-8]$/.test(e.key)) open(e.key - 1); else if (e.key === '/') { e.preventDefault(); const k = isOpen(PLAYED) ? PLAYED : LIST, was = isOpen(k); if (!was) open(k); setTimeout(() => FIELD[k].focus({ preventScroll: true }), was ? 0 : 900); }
+    if ((e.key === ' ' && !onKey) || e.key === 'k') { e.preventDefault(); player.toggle(); } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !ranged) { const to = clamp((goal >= 0 ? goal : Math.round(s.q)) + (e.key === 'ArrowRight' ? 1 : -1), 0, LAST); open(to); } else if (e.key === 'n') player.next(); else if (e.key === 'p') player.prev(); else if (e.key === 'l') player.seek((player.time + 5) / player.length); else if (e.key === 'j') player.seek((player.time - 5) / player.length); else if (/^[1-4]$/.test(e.key)) open(e.key - 1); else if (e.key === '/') { e.preventDefault(); const k = isOpen(PLAYED) ? PLAYED : LIST, was = isOpen(k); if (!was) open(k); setTimeout(() => FIELD[k].focus({ preventScroll: true }), was ? 0 : 900); }
 });
 
 // ---- Discord, and what's on at my Mac ------------------------------------------------------------------------------------
@@ -1109,7 +1164,7 @@ function setDoing() {
     const a = onDiscord || onMac, was = person.doing;
     if (a?.key !== was?.key) { person.doing = a; if (a) a.words = plain(a.name).split(' ').slice(0, 5); } else if (a) Object.assign(was, { detail: a.detail, start: a.start, end: a.end });
     const now = person.doing;
-    dom['discord.words'].hidden = !now;
+    dom['contact.words'].hidden = !now;
     if (now) { $('#dVerb').textContent = now.verb; $('#dDetail').textContent = now.detail || ''; tellDoing(); }
 }
 function tellDoing() { const a = person.doing; if (a) $('#dTime').textContent = a.end ? `${span(Math.min(Date.now(), a.end) - a.start)} / ${span(a.end - a.start)}` : a.start ? `for ${span(Date.now() - a.start)}` : ''; }
@@ -1123,8 +1178,9 @@ watch('832332232982528000', {
     onPerson(d) {
         const u = d.discord_user || {}, st = STATUS[d.discord_status] ? d.discord_status : 'offline', g = u.primary_guild, tag = $('#dTag');
         person.status = st;
-        labels[DISCORD] = STATUS[st];
-        dom['discord.head'].hidden = false;
+        labels[CONTACT] = $('#dState').textContent = STATUS[st];
+        if (u.username) { WAYS[0].says = [plain(`@${u.username}`)]; $('#dHandle').textContent = `@${u.username}`; }
+        dom['contact.head'].hidden = false;
         $('#dName').textContent = u.global_name || u.username || 'stole';
         const src = u.avatar ? `${CDN}/avatars/${u.id}/${u.avatar}.${u.avatar.startsWith('a_') ? 'gif' : 'png'}?size=256` : `${CDN}/embed/avatars/0.png`;
         if ($('#dAvatar').getAttribute('src') !== src) $('#dAvatar').src = src;
@@ -1134,7 +1190,6 @@ watch('832332232982528000', {
         if (!$('#dNitro').getAttribute('src')) $('#dNitro').src = `${CDN}/badge-icons/2ba85e8026a8614b640c2837bcdfe21b.png`;
         const where = d.active_on_discord_desktop ? 'desktop' : d.active_on_discord_mobile ? 'phone' : d.active_on_discord_web ? 'browser' : '';
         $('#dSub').textContent = `@${u.username}${st !== 'offline' && where ? `, on ${where}` : ''}`;
-        $('#dSay').textContent = `Status: ${STATUS[st]}`;
         const acts = d.activities || [], own = acts.find((a) => a.type === 4 && a.state), a = acts.find((x) => x.type !== 4 && x.name !== 'Spotify');
         $('#dOwn').textContent = own ? own.state : '';
         if (d.spotify) { const s = d.spotify; onDiscord = { key: `s${s.track_id}`, verb: 'Listening to', name: s.song.replace(/\s*[([].*$/, ''), detail: s.artist.replaceAll(';', ','), start: s.timestamps?.start, end: s.timestamps?.end, art: s.album_art_url ? () => photo(s.album_art_url) : null }; } else onDiscord = a ? { key: `${a.application_id || ''}${a.name}`, verb: VERB[a.type] || 'Playing', name: a.name, detail: a.details || a.state || '', start: a.timestamps?.start || a.created_at, end: a.timestamps?.end, art: artOf(a) } : null;
@@ -1147,7 +1202,7 @@ watch('832332232982528000', {
         if (!key) onMac = null;
         else if (onMac?.key !== key) {
             const mine = onMac = { key, verb: 'Listening to', name: item.title.replace(/\s*[([].*$/, ''), detail: item.artist, art: null };
-            findSong(item).then((t) => { if (t) mine.art = () => picture(t, 300); });
+            findSong(item, (t) => { mine.art = () => picture(t, 300); });
         }
         if (onMac && raw?.at && raw.duration) { onMac.start = raw.at - (raw.position || 0) * 1000; onMac.end = onMac.start + raw.duration * 1000; }
         setDoing();
@@ -1167,7 +1222,8 @@ measure();
 new ResizeObserver(measure).observe(root);
 addEventListener('resize', measure);
 player.load(tracks[Math.floor(Math.random() * tracks.length)], false);
-const from = ids.indexOf(location.hash.slice(1));
+// (each way to reach me used to have a page of its own)
+const asks = location.hash.slice(1), from = ids.indexOf(WAYS.some((w) => w.id === asks) ? 'contact' : asks);
 if (from > 0) scrollTo(0, starts[from] + 1);
 requestAnimationFrame(frame);
 // the site opens without a connection too, and installs as an app (sw.js)
