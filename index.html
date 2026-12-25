@@ -13,12 +13,12 @@
     <meta property="og:url" content="https://stole.cc/">
     <meta property="og:title" content="stole.cc">
     <meta property="og:description" content="Telegram @intodus · p@stole.cc · Discord · GitHub">
-    <meta property="og:image" content="https://stole.cc/og.png?v=4">
+    <meta property="og:image" content="https://stole.cc/og.png?v=5">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="stole.cc in huge letters with an eye in the O, and below it Discord, Telegram, Email, GitHub, Recently played and Playlist.">
+    <meta property="og:image:alt" content="stole.cc in huge letters with an eye in the O, and below it Contact, Recently played and Playlist.">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:image" content="https://stole.cc/og.png?v=4">
+    <meta name="twitter:image" content="https://stole.cc/og.png?v=5">
 
     <link rel="icon" href="icon.svg" type="image/svg+xml">
     <link rel="icon" href="icon-32.png" sizes="32x32" type="image/png">
@@ -33,16 +33,13 @@
     <script src="next/page.js" type="module"></script>
 </head>
 <body>
-    <!-- The seven pages are drawn on the canvas (next/page.js). What's below is the same thing for the keyboard
+    <!-- The four pages are drawn on the canvas (next/page.js). What's below is the same thing for the keyboard
          and screen readers, and the small print and the buttons that are laid over the canvas. -->
     <canvas id="sheet" aria-hidden="true"></canvas>
 
     <nav class="tabs" aria-label="Pages">
         <a href="#home">stole.cc</a>
-        <a href="#discord">Discord</a>
-        <a href="#telegram">Telegram</a>
-        <a href="#email">Email</a>
-        <a href="#github">GitHub</a>
+        <a href="#contact">Contact</a>
         <a href="#played">Recently played</a>
         <a href="#playlist">Playlist</a>
     </nav>
@@ -54,48 +51,30 @@
             <p class="place" data-at="home.place">Frankfurt <time class="sr" id="clock"></time></p>
         </section>
 
-        <section class="panel" id="discord" aria-labelledby="h1">
-            <h2 class="sr" id="h1">Discord</h2>
-            <div class="who" data-at="discord.head" hidden>
+        <section class="panel" id="contact" aria-labelledby="h1">
+            <h2 class="sr" id="h1">Contact</h2>
+            <a class="way" data-at="contact.discord" href="https://discord.com/users/832332232982528000" target="_blank" rel="noopener"><span class="sr">Discord: </span><b id="dHandle">@ph1lv</b><span id="dState"></span></a>
+            <button type="button" class="way-copy" data-at="contact.discord-copy" data-of="discord" data-copy="https://discord.com/users/832332232982528000">Copy<span class="sr"> the link to my Discord</span></button>
+            <a class="way" data-at="contact.telegram" href="https://t.me/intodus" target="_blank" rel="noopener"><span class="sr">Telegram: </span><b>@intodus</b></a>
+            <button type="button" class="way-copy" data-at="contact.telegram-copy" data-of="telegram" data-copy="@intodus">Copy<span class="sr"> my Telegram name</span></button>
+            <a class="way" data-at="contact.email" href="mailto:p@stole.cc"><span class="sr">Email: </span><b>p@stole.cc</b></a>
+            <button type="button" class="way-copy" data-at="contact.email-copy" data-of="email" data-copy="p@stole.cc">Copy<span class="sr"> my email address</span></button>
+            <a class="way" data-at="contact.github" href="https://github.com/philnotx-web" target="_blank" rel="noopener"><span class="sr">GitHub: </span><b>philnotx-web</b><span id="ghMeta"></span></a>
+            <button type="button" class="way-copy" data-at="contact.github-copy" data-of="github" data-copy="https://github.com/philnotx-web">Copy<span class="sr"> the link to my GitHub</span></button>
+            <div class="block" data-at="contact.block"></div>
+            <div class="who" data-at="contact.head" hidden>
                 <img id="dAvatar" alt="" width="96" height="96">
                 <div>
                     <p class="who-name"><b id="dName"></b> <span id="dTag" class="tag" hidden><img alt="" width="15" height="15"><span></span></span><img id="dNitro" alt="Discord Nitro" title="Discord Nitro" width="20" height="20"></p>
                     <p id="dSub"></p>
                     <p id="dOwn"></p>
-                    <p class="sr" id="dSay"></p>
                 </div>
             </div>
-            <div class="doing" data-at="discord.words" hidden><p><span id="dVerb"></span> <span id="dTime"></span></p><p id="dDetail"></p></div>
-            <div class="acts" data-at="discord.acts"><a href="https://discord.com/users/832332232982528000" target="_blank" rel="noopener">Open Discord</a><button type="button" data-of="discord" data-copy="https://discord.com/users/832332232982528000">Copy</button></div>
-            <div class="block" data-at="discord.block"></div>
+            <div class="doing" data-at="contact.words" hidden><p><span id="dVerb"></span> <span id="dTime"></span></p><p id="dDetail"></p></div>
         </section>
 
-        <section class="panel" id="telegram" aria-labelledby="h2">
-            <h2 class="sr" id="h2">Telegram</h2>
-            <a class="name" data-at="telegram.name" href="https://t.me/intodus" target="_blank" rel="noopener" tabindex="-1">@intodus</a>
-            <p class="scan" data-at="telegram.text">Or scan this with your phone.</p>
-            <div class="acts" data-at="telegram.acts"><a href="https://t.me/intodus" target="_blank" rel="noopener">Open Telegram</a><button type="button" data-of="telegram" data-copy="@intodus">Copy</button></div>
-            <div class="block" data-at="telegram.block"></div>
-        </section>
-
-        <section class="panel" id="email" aria-labelledby="h3">
-            <h2 class="sr" id="h3">Email</h2>
-            <a class="name" data-at="email.name" href="mailto:p@stole.cc" tabindex="-1">p@stole.cc</a>
-            <p class="scan" data-at="email.text">Or scan this with your phone.</p>
-            <div class="acts" data-at="email.acts"><a href="mailto:p@stole.cc">Write an email</a><button type="button" data-of="email" data-copy="p@stole.cc">Copy</button></div>
-            <div class="block" data-at="email.block"></div>
-        </section>
-
-        <section class="panel" id="github" aria-labelledby="h4">
-            <h2 class="sr" id="h4">GitHub</h2>
-            <a class="name" data-at="github.name" href="https://github.com/philnotx-web" target="_blank" rel="noopener" tabindex="-1">philnotx-web</a>
-            <p data-at="github.text" id="ghMeta"></p>
-            <div class="acts" data-at="github.acts"><a href="https://github.com/philnotx-web" target="_blank" rel="noopener">Open GitHub</a><button type="button" data-of="github" data-copy="https://github.com/philnotx-web">Copy</button></div>
-            <div class="block" data-at="github.block"></div>
-        </section>
-
-        <section class="panel" id="played" aria-labelledby="h5">
-            <h2 class="sr" id="h5">Recently played</h2>
+        <section class="panel" id="played" aria-labelledby="h2">
+            <h2 class="sr" id="h2">Recently played</h2>
             <label class="find" data-at="played.find"><span class="sr">Search what was played</span><input type="search" id="pyFilter" placeholder="When did I last play …" autocomplete="off" spellcheck="false" maxlength="40"></label>
             <ul id="pyAlso" data-at="played.also" aria-label="Artists and albums with that name"></ul>
             <p id="pyMeta" data-at="played.meta" role="status"></p>
@@ -112,8 +91,8 @@
             <ol class="rows" id="pyRows" data-at="played.block"></ol>
         </section>
 
-        <section class="panel" id="playlist" aria-labelledby="h6">
-            <h2 class="sr" id="h6">Playlist</h2>
+        <section class="panel" id="playlist" aria-labelledby="h3">
+            <h2 class="sr" id="h3">Playlist</h2>
             <label class="find" data-at="playlist.find"><span class="sr">Search the playlist</span><input type="search" id="plFilter" aria-controls="plRows" placeholder="Song, artist, album" autocomplete="off" spellcheck="false"></label>
             <p data-at="playlist.meta" class="split"><span id="plMeta" role="status"></span> <a class="go" id="plOpen" target="_blank" rel="noopener">Apple Music</a></p>
             <div class="song" data-at="playlist.text">

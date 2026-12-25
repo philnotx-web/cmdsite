@@ -2,7 +2,7 @@
 // there and what was played (see History in helper/main.swift).
 
 export const fold = (s) => (s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
-const norm = (s) => fold2(s).replace(/\s*[([].*?[)\]]/g, '').replace(/\s+(feat|ft)\.?\s.*$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const norm = (s) => { const f = fold2(s), bare = f.replace(/\s*[([].*?[)\]]/g, ''); return (bare.trim() ? bare : f).replace(/\s+(feat|ft)\.?\s.*$/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); };
 const fold2 = (s) => (s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
 const lead = (s) => norm((s || '').split(/,|&|\s+x\s+|\s+(?:feat|ft)\.?\s/i)[0]);
 export const songKey = (title, artist) => `${lead(artist)}|${norm(title)}`;
@@ -16,26 +16,56 @@ export function ago(ms) {
     return d === 1 ? 'yesterday' : `${d} days ago`;
 }
 
-// a song from anywhere: from the playlist, else from Apple's search (remembered)
-export function makeFinder(tracks) {
-    const own = new Map(tracks.map((t) => [songKey(t.title, t.artist), t])), jobs = new Map();
-    return (item) => {
-        const key = songKey(item.title, item.artist);
-        if (jobs.has(key)) return jobs.get(key);
-        const job = (async () => {
-            const t = own.get(key);
-            if (t) return t;
-            try {
-                for (const q of [`${item.artist} ${item.title}`, item.title]) {
-                    const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=25&country=de`);
-                    const r = ((await res.json()).results || []).find((x) => norm(x.trackName) === norm(item.title) && norm(x.artistName).includes(lead(item.artist)));
-                    if (r) return { id: String(r.trackId), title: r.trackName, artist: r.artistName, album: r.collectionName || '', art: (r.artworkUrl100 || '').replace('100x100bb', '512x512bb'), preview: r.previewUrl || '', url: r.trackViewUrl || '', ms: r.trackTimeMillis || 0 };
-                }
-            } catch { jobs.delete(key); }
-            return null;
-        })();
-        jobs.set(key, job);
-        return job;
+// A song from anywhere, with its cover and preview: from the playlist, else from covers.json, where a
+// robot keeps everything I've played (tools/update_covers.py). What's too new for that is asked for at
+// Apple's search. It only answers about 20 questions a minute, so they wait in line and are asked again
+// when it's had enough; the answers are remembered. got() is told what's known as soon as it is: until
+// Apple says more, a new song from a known album has at least its cover.
+const ART = 'https://is1-ssl.mzstatic.com/image/thumb/', PREVIEW = 'https://audio-ssl.itunes.apple.com/itunes-assets/', KEEP = 'stole:found';
+const record = (artist, album) => `${lead(artist)}|${norm((album || '').replace(/ - (Single|EP)$/, ''))}`;
+export function makeFinder(tracks, url) {
+    const own = new Map(tracks.map((t) => [songKey(t.title, t.artist), t])), jobs = new Map(), wait = (ms) => new Promise((yes) => { setTimeout(yes, ms); });
+    let shelf = null, line = Promise.resolve(), kept = {};
+    try { kept = JSON.parse(localStorage.getItem(KEEP)) || {}; } catch { /* private mode */ }
+    const covers = () => (shelf ||= (async () => {
+        const songs = new Map(), records = new Map();
+        try {
+            const res = await fetch(url, { priority: 'low' });
+            if (!res.ok) throw new Error(res.status);
+            for (const [title, artist, album, id, art, preview, ms] of (await res.json()).songs) {
+                const t = { id, title, artist, album, art: `${ART}${art}/512x512bb.jpg`, preview: preview && PREVIEW + preview, url: '', ms }, k = songKey(title, artist);
+                if (songs.has(k)) songs.get(k).push(t); else songs.set(k, [t]);
+                if (album) records.set(record(artist, album), t.art);
+            }
+        } catch { shelf = null; }
+        return { songs, records };
+    })());
+    // one question at a time, with a pause after each
+    const ask = (q) => { const job = line.then(async () => { for (let n = 0; ; n++) { try { const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=25&country=de`); if (!res.ok) throw new Error(res.status); return (await res.json()).results || []; } catch { if (n > 2) return null; await wait(30000 * (n + 1)); } } }); line = job.then(() => wait(3100)); return job; };
+    async function find(item, key, got, later) {
+        const mine = own.get(key);
+        if (mine) return mine;
+        const { songs, records } = await covers(), all = songs.get(key), album = record(item.artist, item.album);
+        if (all) return all.find((t) => record(t.artist, t.album) === album) || all.find((t) => t.preview) || all[0];
+        if (kept[key]) return kept[key];
+        const art = item.album && records.get(album);
+        if (art) got({ id: '', title: item.title, artist: item.artist, album: item.album, art, preview: '', url: '', ms: 0 });
+        for (const q of [`${item.artist} ${item.title}`, item.title]) {
+            const res = await ask(q), r = res?.find((x) => norm(x.trackName) === norm(item.title) && norm(x.artistName).includes(lead(item.artist)));
+            if (!res) { later(); return null; }
+            if (!r) continue;
+            const t = { id: String(r.trackId), title: r.trackName, artist: r.artistName, album: r.collectionName || '', art: (r.artworkUrl100 || '').replace('100x100bb', '512x512bb'), preview: r.previewUrl || '', url: r.trackViewUrl || '', ms: r.trackTimeMillis || 0 };
+            kept = Object.fromEntries([...Object.entries(kept).slice(-60), [key, t]]);
+            try { localStorage.setItem(KEEP, JSON.stringify(kept)); } catch { /* private mode */ }
+            return t;
+        }
+        return null;
+    }
+    return (item, got = () => {}) => {
+        // (the same song can be on two albums, with two covers)
+        const key = songKey(item.title, item.artist), job = `${key}|${norm(item.album)}`;
+        if (!jobs.has(job)) jobs.set(job, find(item, key, got, () => jobs.delete(job)));
+        return jobs.get(job).then((t) => { if (t) got(t); return t; });
     };
 }
 

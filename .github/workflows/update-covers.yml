@@ -1,0 +1,39 @@
+name: Update covers
+
+# Once an hour: finds the covers and previews of the songs that were played since and commits
+# covers.json when there are new ones. Can also be started by hand under Actions → Update covers.
+on:
+  schedule:
+    - cron: '47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# one after the other with the playlist's update: both commit to main
+concurrency:
+  group: update-playlist
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look up what's new
+        run: python3 tools/update_covers.py
+
+      - name: Commit if there are new covers
+        run: |
+          if [ -z "$(git status --porcelain -- covers.json)" ]; then
+            echo "No changes."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add covers.json
+          git commit -m "Update covers from Apple Music"
+          git pull --rebase
+          git push
