@@ -2,122 +2,12 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>stole.cc</title>
-    <meta name="description" content="Contact stole: Telegram @intodus, email p@stole.cc, Discord, GitHub philnotx-web.">
-    <meta name="theme-color" content="#ff3d22">
-    <!-- a preview for now: out once this is the homepage -->
+    <!-- this was the preview of what's the homepage now -->
     <meta name="robots" content="noindex">
-    <link rel="icon" href="../icon.svg" type="image/svg+xml">
-    <link rel="preload" href="../fonts/familjen-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="page.css">
-    <script src="../playlist.js" defer></script>
-    <script src="page.js" type="module"></script>
+    <link rel="canonical" href="https://stole.cc/">
+    <script>location.replace('../' + location.hash);</script>
+    <meta http-equiv="refresh" content="1; url=../">
 </head>
-<body>
-    <!-- The seven pages are drawn on the canvas (page.js). What's below is the same thing for the keyboard
-         and screen readers, and the small print and the buttons that are laid over the canvas. -->
-    <canvas id="sheet" aria-hidden="true"></canvas>
-
-    <nav class="tabs" aria-label="Pages">
-        <a href="#home">stole.cc</a>
-        <a href="#discord">Discord</a>
-        <a href="#telegram">Telegram</a>
-        <a href="#email">Email</a>
-        <a href="#github">GitHub</a>
-        <a href="#played">Recently played</a>
-        <a href="#playlist">Playlist</a>
-    </nav>
-
-    <main>
-        <section class="panel" id="home" aria-labelledby="h0">
-            <h1 class="sr" id="h0">stole.cc</h1>
-            <p class="hello" data-at="home.text">Hello visitor, my name’s Philipp and I’m located in Germany. If you would like to look at my stuff or contact me, you’re in the right place :)</p>
-            <p class="place" data-at="home.place">Frankfurt <time class="sr" id="clock"></time></p>
-        </section>
-
-        <section class="panel" id="discord" aria-labelledby="h1">
-            <h2 class="sr" id="h1">Discord</h2>
-            <div class="who" data-at="discord.head" hidden>
-                <img id="dAvatar" alt="" width="96" height="96">
-                <div>
-                    <p class="who-name"><b id="dName"></b> <span id="dTag" class="tag" hidden><img alt="" width="15" height="15"><span></span></span><img id="dNitro" alt="Discord Nitro" title="Discord Nitro" width="20" height="20"></p>
-                    <p id="dSub"></p>
-                    <p id="dOwn"></p>
-                    <p class="sr" id="dSay"></p>
-                </div>
-            </div>
-            <div class="doing" data-at="discord.words" hidden><p><span id="dVerb"></span> <span id="dTime"></span></p><p id="dDetail"></p></div>
-            <div class="acts" data-at="discord.acts"><a href="https://discord.com/users/832332232982528000" target="_blank" rel="noopener">Open Discord</a><button type="button" data-of="discord" data-copy="https://discord.com/users/832332232982528000">Copy</button></div>
-            <div class="block" data-at="discord.block"></div>
-        </section>
-
-        <section class="panel" id="telegram" aria-labelledby="h2">
-            <h2 class="sr" id="h2">Telegram</h2>
-            <a class="name" data-at="telegram.name" href="https://t.me/intodus" target="_blank" rel="noopener" tabindex="-1">@intodus</a>
-            <p class="scan" data-at="telegram.text">Or scan this with your phone.</p>
-            <div class="acts" data-at="telegram.acts"><a href="https://t.me/intodus" target="_blank" rel="noopener">Open Telegram</a><button type="button" data-of="telegram" data-copy="@intodus">Copy</button></div>
-            <div class="block" data-at="telegram.block"></div>
-        </section>
-
-        <section class="panel" id="email" aria-labelledby="h3">
-            <h2 class="sr" id="h3">Email</h2>
-            <a class="name" data-at="email.name" href="mailto:p@stole.cc" tabindex="-1">p@stole.cc</a>
-            <p class="scan" data-at="email.text">Or scan this with your phone.</p>
-            <div class="acts" data-at="email.acts"><a href="mailto:p@stole.cc">Write an email</a><button type="button" data-of="email" data-copy="p@stole.cc">Copy</button></div>
-            <div class="block" data-at="email.block"></div>
-        </section>
-
-        <section class="panel" id="github" aria-labelledby="h4">
-            <h2 class="sr" id="h4">GitHub</h2>
-            <a class="name" data-at="github.name" href="https://github.com/philnotx-web" target="_blank" rel="noopener" tabindex="-1">philnotx-web</a>
-            <p data-at="github.text" id="ghMeta"></p>
-            <div class="acts" data-at="github.acts"><a href="https://github.com/philnotx-web" target="_blank" rel="noopener">Open GitHub</a><button type="button" data-of="github" data-copy="https://github.com/philnotx-web">Copy</button></div>
-            <div class="block" data-at="github.block"></div>
-        </section>
-
-        <section class="panel" id="played" aria-labelledby="h5">
-            <h2 class="sr" id="h5">Recently played</h2>
-            <label class="find" data-at="played.find"><span class="sr">Search what was played</span><input type="search" id="pyFilter" placeholder="When did I last play …" autocomplete="off" spellcheck="false" maxlength="40"></label>
-            <ul id="pyAlso" data-at="played.also" aria-label="Artists and albums with that name"></ul>
-            <p id="pyMeta" data-at="played.meta" role="status"></p>
-            <div class="block" data-at="played.film"></div>
-            <div class="mini" data-at="played.mini" role="group" aria-label="Player" hidden>
-                <button type="button" id="mKey" aria-label="Play"></button>
-                <div>
-                    <p><b id="mTitle"></b></p>
-                    <p class="split"><span id="mArtist"></span> <a id="mLink" class="go" target="_blank" rel="noopener">Full song</a></p>
-                    <p id="mTime">0:30</p>
-                </div>
-                <input type="range" id="mBar" min="0" max="1000" value="0" aria-label="Position in the preview">
-            </div>
-            <ol class="rows" id="pyRows" data-at="played.block"></ol>
-        </section>
-
-        <section class="panel" id="playlist" aria-labelledby="h6">
-            <h2 class="sr" id="h6">Playlist</h2>
-            <label class="find" data-at="playlist.find"><span class="sr">Search the playlist</span><input type="search" id="plFilter" aria-controls="plRows" placeholder="Song, artist, album" autocomplete="off" spellcheck="false"></label>
-            <p data-at="playlist.meta" class="split"><span id="plMeta" role="status"></span> <a class="go" id="plOpen" target="_blank" rel="noopener">Apple Music</a></p>
-            <div class="song" data-at="playlist.text">
-                <p><b id="sTitle"></b></p>
-                <p><span id="sArtist"></span></p>
-                <p class="song-time" id="tNow">0:00 / 0:30</p>
-                <p><a id="sLink" class="go" target="_blank" rel="noopener">Full song</a> <span id="sPlayed"></span></p>
-            </div>
-            <div class="block" data-at="playlist.film"></div>
-            <button type="button" id="bPrev" class="key" aria-label="Previous song"></button>
-            <button type="button" id="bPlay" class="key" aria-label="Play"></button>
-            <button type="button" id="bNext" class="key" aria-label="Next song"></button>
-            <label class="vol" data-at="playlist.vol"><span>Volume</span><input type="range" id="vol" min="0" max="100" value="70"></label>
-            <div class="title" data-at="playlist.word"></div>
-            <input class="seek" type="range" id="seek" min="0" max="1000" value="0" aria-label="Position in the song">
-            <div class="rows" id="plRows" data-at="playlist.block" role="listbox" tabindex="0" aria-label="Songs"></div>
-            <p class="imprint" data-at="playlist.foot">© 2026 stole.cc. All rights reserved.</p>
-        </section>
-    </main>
-    <div class="length" id="length" aria-hidden="true"></div>
-    <p class="toast" id="toast" role="status"></p>
-    <audio id="audio" preload="none"></audio>
-    <noscript><p style="position:fixed;inset:20px;font:600 24px/1.4 sans-serif">stole.cc: Telegram <a href="https://t.me/intodus">@intodus</a>, email <a href="mailto:p@stole.cc">p@stole.cc</a>, <a href="https://discord.com/users/832332232982528000">Discord</a>, <a href="https://github.com/philnotx-web">GitHub</a></p></noscript>
-</body>
+<body><p><a href="../">stole.cc</a></p></body>
 </html>

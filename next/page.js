@@ -1170,5 +1170,7 @@ player.load(tracks[Math.floor(Math.random() * tracks.length)], false);
 const from = ids.indexOf(location.hash.slice(1));
 if (from > 0) scrollTo(0, starts[from] + 1);
 requestAnimationFrame(frame);
+// the site opens without a connection too, and installs as an app (sw.js)
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
 // for looking at it while it's being built
 if (/^(localhost|127\.)/.test(location.hostname)) { window.__pick = (q) => player.load(tracks.find((t) => t.title.toLowerCase().startsWith(q.toLowerCase())), false); window.__go = (k, a) => { lensMode = 'scroll'; scrollTo(0, starts[k] + holds[k] * a); }; window.__page = { player, songs, mind, person, setDoing, get L() { return L; }, tabs, big, extra, loud, bins, tapes, askGitHub, get starts() { return starts; }, get holds() { return holds; }, scrolled, started() { started = true; setInks(inksOf(player.current), L?.at(LIST)?.word); makePrint(player.current, inksOf(player.current)); } }; }
