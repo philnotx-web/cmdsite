@@ -1,4 +1,4 @@
-// Generated from the Apple Music playlist "݁ᛪ༙ dg nr. 9 ᓚᘏᗢ" on 2026-12-21 by tools/update_playlist.py.
+// Generated from the Apple Music playlist "݁ᛪ༙ dg nr. 9 ᓚᘏᗢ" on 2026-12-30 by tools/update_playlist.py.
 // Each track plays its 30-second Apple preview unless it has a `file`: drop an mp3 into
 // this folder (or tracks/) and add  "file": "tracks/name.mp3"  to that track for full playback.
 // bg / fg / accent are the cover's own colours, used to print each track's record label.
@@ -170,5 +170,6 @@ window.STOLE_PLAYLIST = {
         {"id": "1615768378", "title": "Destroy Me", "artist": "Bladee", "album": "Destroy Me - Single", "ms": 168209, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/f6/9e/d2/f69ed2e2-6c1f-1b1b-51b9-622522f3de90/mzaf_12424657086701441144.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/0f/bc/0a/0fbc0aa3-52a2-bcad-d87c-a71868429554/5054526923546.png/512x512bb.jpg", "bg": "#000000", "fg": "#fb234c", "accent": "#f81e49"},
         {"id": "1448107683", "title": "Inside Out (feat. Yung Lean)", "artist": "Bladee", "album": "Icedancer", "ms": 137168, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/20/20/d8/2020d8dd-e4e8-1345-6039-b66b08ac1b7e/mzaf_15870386538029048913.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/74/40/ad/7440ad5b-7fa8-d309-3f2c-2f5ae2ce1da6/artwork.jpg/512x512bb.jpg", "bg": "#c5c5e5", "fg": "#1a1a1b"},
         {"id": "1784908128", "title": "BONG (feat. SMOKEDOPE2016)", "artist": "LIL FITTED CAP", "album": "BONG (feat. SMOKEDOPE2016) - Single", "ms": 162130, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/14/17/b5/1417b5b7-0fbf-d461-ec45-0aa817a17405/mzaf_4763934350387549119.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/1a/c8/ef/1ac8efcb-17b4-718c-accc-c76e1fb42b67/artwork.jpg/512x512bb.jpg", "bg": "#8d8dce", "fg": "#030215", "accent": "#8d8dce"},
+        {"id": "6808679812", "title": "Frat", "artist": "smokedope2016", "album": "THE COMEUP", "ms": 200930, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/f7/2c/df/f72cdf45-3d12-6e7e-1a2f-a1f0bf0faada/mzaf_12381085001849303032.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/b6/6f/d1/b66fd1c5-e091-68f8-b136-214a63105a16/808391234994.jpg/512x512bb.jpg", "bg": "#7f8f60", "fg": "#090b0f", "accent": "#7f8f60"},
     ],
 };
