@@ -1,4 +1,4 @@
-// Generated from the Apple Music playlist "݁ᛪ༙ dg nr. 9 ᓚᘏᗢ" on 2026-12-31 by tools/update_playlist.py.
+// Generated from the Apple Music playlist "݁ᛪ༙ dg nr. 9 ᓚᘏᗢ" on 2027-01-01 by tools/update_playlist.py.
 // Each track plays its 30-second Apple preview unless it has a `file`: drop an mp3 into
 // this folder (or tracks/) and add  "file": "tracks/name.mp3"  to that track for full playback.
 // bg / fg / accent are the cover's own colours, used to print each track's record label.
@@ -174,5 +174,6 @@ window.STOLE_PLAYLIST = {
         {"id": "6803461615", "title": "Model Y (feat. SMOKEDOPE2016 & OLIVER FRANCIS)", "artist": "BARTESIANWATER", "album": "Wat3r (feat. smokedope2016)", "ms": 132923, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/01/a3/4a/01a34a3b-ecea-995b-655c-7df86bd23da8/mzaf_14240155459899470258.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/a2/ea/09/a2ea0949-6b58-0050-941c-2126d2a1ac97/artwork.jpg/512x512bb.jpg", "bg": "#2d58a6", "fg": "#dbc9f6", "accent": "#2d58a6"},
         {"id": "1816590167", "title": "16 MOB (feat. SMOKEDOPE2016)", "artist": "LIL FITTED CAP", "album": "SLOW DOWN (feat. smokedope2016)", "ms": 151942, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/44/3b/5f/443b5fae-6e32-d26a-c547-e1f603c67d63/mzaf_928656008086289146.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/82/da/90/82da9055-917c-8fe2-5cfe-b77e4cd3371d/artwork.jpg/512x512bb.jpg", "bg": "#7faaa5", "fg": "#091b1a"},
         {"id": "1893386538", "title": "804757 (feat. Smokedope2016)", "artist": "Ghostfacekush", "album": "KushComa", "ms": 158609, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/36/01/8b/36018bcf-a103-6742-0a8e-76e3b000dc07/mzaf_14683884882282602234.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/a8/af/fd/a8affd09-3576-85ac-50d1-f04008a1f616/artwork.jpg/512x512bb.jpg", "bg": "#6e939f", "fg": "#040305", "accent": "#6e939f"},
+        {"id": "1684638650", "title": "pain (feat. Slug † Christ)", "artist": "Lil Peep, Lil Tracy", "album": "castles - Single", "ms": 223093, "preview": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/b1/13/2c/b1132cd4-9a4d-bf88-843f-94c38cee4b73/mzaf_11182696394668509369.plus.aac.p.m4a", "art": "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/6c/7d/24/6c7d2463-8ead-85c6-7db2-c9fe50d1bcbe/197188352455.jpg/512x512bb.jpg", "bg": "#ffffff", "fg": "#151515"},
     ],
 };
